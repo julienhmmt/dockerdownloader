@@ -102,10 +102,15 @@ func sendOrCancel(ctx context.Context, activity chan tea.Msg, msg tea.Msg) {
 	}
 }
 
-// bundleCmd assembles the downloaded entries into the final archive.
-func bundleCmd(pl *pipeline.Pipeline, entries []bundle.ImageEntry) tea.Cmd {
+// bundleCmd assembles the downloaded entries into the final archive. partial
+// marks a bundle built while some images failed, which gets a -partial name.
+func bundleCmd(pl *pipeline.Pipeline, entries []bundle.ImageEntry, partial bool) tea.Cmd {
 	return func() tea.Msg {
-		path, err := pl.Bundle(entries)
+		bundleFn := pl.Bundle
+		if partial {
+			bundleFn = pl.BundlePartial
+		}
+		path, err := bundleFn(entries)
 		if err != nil {
 			return errMsg{err}
 		}

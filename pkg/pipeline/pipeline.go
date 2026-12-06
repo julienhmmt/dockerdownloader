@@ -227,12 +227,24 @@ func (p *Pipeline) Download(ctx context.Context, session Session, refs []string,
 // work_dir keeps them so -resume can rebuild the bundle without re-pulling,
 // and a temporary one is removed by the caller on exit.
 func (p *Pipeline) Bundle(entries []bundle.ImageEntry) (string, error) {
-	p.logger.Infof("creating bundle %q with %d images", p.cfg.BundleName, len(entries))
+	return p.bundleNamed(entries, p.cfg.BundleName)
+}
+
+// BundlePartial is Bundle for a run where some images failed. The archive gets
+// a "-partial" suffix so it cannot overwrite the complete bundle of the same name.
+func (p *Pipeline) BundlePartial(entries []bundle.ImageEntry) (string, error) {
+	return p.bundleNamed(entries, p.cfg.BundleName+"-partial")
+}
+
+// bundleNamed writes the archive under the given name; Bundle and BundlePartial
+// differ only in that name.
+func (p *Pipeline) bundleNamed(entries []bundle.ImageEntry, name string) (string, error) {
+	p.logger.Infof("creating bundle %q with %d images", name, len(entries))
 	if err := p.checkOutputSpace(entries); err != nil {
 		return "", err
 	}
 	bundlePath, err := bundle.Create(bundle.Spec{
-		Name:        p.cfg.BundleName,
+		Name:        name,
 		Platform:    p.cfg.Platform,
 		Images:      entries,
 		OutputDir:   p.cfg.OutputDir,

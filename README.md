@@ -132,7 +132,9 @@ Run `dockerdownloader -h` or `dockerdownloader batch -h` for the full flag list.
 
 `batch` exit codes: `0` every image is in the bundle; `1` error or
 interrupted, no bundle written; `2` usage error; `3` a bundle was written but
-some images failed and are missing from it (listed on stderr).
+some images failed and are missing from it (listed on stderr). A partial bundle
+is named `<name>-partial-bundle.tar.<ext>` so it never overwrites the complete
+bundle of the same name.
 
 ## TUI keys
 

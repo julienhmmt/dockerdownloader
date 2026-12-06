@@ -56,7 +56,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if len(typed.failures) == 0 {
 			m.state = stateBundling
 			m.errStep = "bundle"
-			return m, tea.Batch(m.spinner.Tick, bundleCmd(m.pipeline, m.entries))
+			return m, tea.Batch(m.spinner.Tick, bundleCmd(m.pipeline, m.entries, false))
 		}
 		m.state = stateDownloadReview
 		m.failCursor, m.failOffset = 0, 0
@@ -362,7 +362,7 @@ func (m model) handleDownloadReviewKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd)
 		}
 		m.state = stateBundling
 		m.errStep = "bundle"
-		return m, tea.Batch(m.spinner.Tick, bundleCmd(m.pipeline, m.entries))
+		return m, tea.Batch(m.spinner.Tick, bundleCmd(m.pipeline, m.entries, len(m.failures) > 0))
 	case "q", "esc":
 		m.cancel()
 		return m, tea.Quit

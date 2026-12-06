@@ -341,7 +341,12 @@ func runBatch(args []string) int {
 		fmt.Fprintln(os.Stderr, "batch: no images downloaded")
 		return exitError
 	}
-	path, err := pl.Bundle(entries)
+	var path string
+	if len(failures) > 0 {
+		path, err = pl.BundlePartial(entries)
+	} else {
+		path, err = pl.Bundle(entries)
+	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "batch: %v\n", err)
 		return exitError
