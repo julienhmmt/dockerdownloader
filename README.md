@@ -161,7 +161,7 @@ The ones that matter most:
 | `images_file` | `images.yaml` | TUI input list. |
 | `bundle_name` | `images` | Output file is `<name>-bundle.tar.gz`. |
 | `compression` | `gzip` | `zstd` gives smaller bundles. |
-| `min_free_disk_mb` | `2048` | Checked before the download starts. |
+| `min_free_disk_mb` | `2048` | Checked on the work dir before the download starts, and on the output dir before the bundle is built (it needs about the size of the image tarballs). `0` disables both checks. |
 | `work_dir` | `""` | Fixed path enables `resume` and keeps tarballs between runs; purge cached tarballs in the TUI with `p`. |
 | `resume` | `false` | Reuse tarballs from a prior run instead of re-pulling. Reuse is keyed on source ref, destination, and platform; changing `registry_prefix` or `platform` re-pulls. |
 

@@ -133,7 +133,9 @@ retries: 2
 compression: "gzip"
 
 # Minimum free disk space (MiB) on the work directory's filesystem before
-# download starts. Set to 0 to disable the check.
+# download starts, and on the output directory's filesystem before the bundle
+# is built (the bundle needs about the size of the image tarballs). Set to 0 to
+# disable both checks.
 # CLI: -min-free-mb
 # Default: 2048
 min_free_disk_mb: 2048
