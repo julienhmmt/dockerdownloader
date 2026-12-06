@@ -197,6 +197,14 @@ func Create(spec Spec) (path string, err error) {
 	if err = os.Rename(out.Name(), outPath); err != nil {
 		return "", fmt.Errorf("publish bundle: %w", err)
 	}
+	// The sidecar is written after the archive is published. If it fails, the
+	// bundle is removed too so no archive is left reported as a success without
+	// its out-of-band checksum.
+	if err = writeSidecar(outPath); err != nil {
+		_ = os.Remove(SidecarPath(outPath))
+		_ = os.Remove(outPath)
+		return "", fmt.Errorf("write sha256 sidecar: %w", err)
+	}
 	return outPath, nil
 }
 

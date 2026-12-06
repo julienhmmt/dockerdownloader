@@ -279,6 +279,38 @@ func TestVerify_RejectsDuplicateNormalizedEntry(t *testing.T) {
 	assert.Contains(t, err.Error(), "duplicate archive entry")
 }
 
+func TestVerify_RejectsArchiveSwappedWithSidecarKept(t *testing.T) {
+	out := t.TempDir()
+	img := writeTemp(t, t.TempDir(), "i.tar", "tar")
+	path, err := Create(Spec{Name: "c", OutputDir: out, Images: []ImageEntry{
+		{TarPath: img, SourceRef: "x:1", DestRef: "r/x:1", Digest: "sha256:abc"},
+	}})
+	require.NoError(t, err)
+	// The attacker swaps an image and rewrites sha256sums.txt to match, so the
+	// in-archive checks alone would pass. The out-of-band sidecar must catch it.
+	contents, _ := readArchive(t, path)
+	contents["images/i.tar"] = "TAMPERED"
+	contents["sha256sums.txt"] = strings.ReplaceAll(contents["sha256sums.txt"],
+		hexSha256([]byte("tar")), hexSha256([]byte("TAMPERED")))
+	writeGzipTar(t, out, filepath.Base(path), contents)
+	err = Verify(path)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "archive checksum mismatch")
+	require.NoError(t, os.Remove(SidecarPath(path)))
+	assert.NoError(t, Verify(path), "without the sidecar only in-archive checks run")
+}
+
+func TestVerify_PassesWithoutSidecar(t *testing.T) {
+	out := t.TempDir()
+	img := writeTemp(t, t.TempDir(), "i.tar", "tar")
+	path, err := Create(Spec{Name: "c", OutputDir: out, Images: []ImageEntry{
+		{TarPath: img, SourceRef: "x:1", DestRef: "r/x:1", Digest: "sha256:abc"},
+	}})
+	require.NoError(t, err)
+	require.NoError(t, os.Remove(SidecarPath(path)))
+	assert.NoError(t, Verify(path))
+}
+
 func TestVerify_UnknownExtension(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "foo.zip")

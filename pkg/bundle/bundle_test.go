@@ -131,7 +131,7 @@ func TestCreate_RebuildPreservesBundleOnFailure(t *testing.T) {
 			assert.NoError(t, Verify(path))
 			files, err := os.ReadDir(out)
 			require.NoError(t, err)
-			assert.Len(t, files, 1, "failed rebuild must not leave a temporary archive")
+			assert.Len(t, files, 2, "failed rebuild must not leave a temporary archive (bundle + sidecar only)")
 			spec.Images[0].TarPath = writeTemp(t, work, "i.tar", "replacement")
 			rebuilt, err := Create(spec)
 			require.NoError(t, err)
@@ -375,4 +375,39 @@ func TestCreate_ReproducibleWithSourceDateEpoch(t *testing.T) {
 		return data
 	}
 	assert.Equal(t, build(), build(), "identical inputs must yield identical bundles")
+}
+
+func TestCreate_WritesSha256Sidecar(t *testing.T) {
+	out := t.TempDir()
+	img := writeTemp(t, t.TempDir(), "i.tar", "tar")
+	path, err := Create(Spec{Name: "c", OutputDir: out, Images: []ImageEntry{
+		{TarPath: img, SourceRef: "x:1", DestRef: "r/x:1", Digest: "sha256:abc"},
+	}})
+	require.NoError(t, err)
+	archive, err := os.ReadFile(path)
+	require.NoError(t, err)
+	sum := sha256.Sum256(archive)
+	sidecar := path + ".sha256"
+	data, err := os.ReadFile(sidecar)
+	require.NoError(t, err)
+	assert.Equal(t, hex.EncodeToString(sum[:])+"  "+filepath.Base(path)+"\n", string(data))
+	info, err := os.Stat(sidecar)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o644), info.Mode().Perm())
+}
+
+func TestCreate_SidecarFailureRemovesBundle(t *testing.T) {
+	out := t.TempDir()
+	path := filepath.Join(out, "c-bundle.tar.gz")
+	// A non-empty directory at the sidecar path makes publishing it fail.
+	require.NoError(t, os.MkdirAll(filepath.Join(path+".sha256", "blocker"), 0o755))
+	_, err := Create(Spec{Name: "c", OutputDir: out, Images: []ImageEntry{
+		{TarPath: writeTemp(t, t.TempDir(), "i.tar", "tar"), SourceRef: "x:1", DestRef: "r/x:1"},
+	}})
+	require.Error(t, err)
+	assert.NoFileExists(t, path)
+	files, err := os.ReadDir(out)
+	require.NoError(t, err)
+	require.Len(t, files, 1, "only the blocking sidecar directory may remain")
+	assert.Equal(t, "c-bundle.tar.gz.sha256", files[0].Name())
 }

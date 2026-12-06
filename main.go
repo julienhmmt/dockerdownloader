@@ -433,7 +433,11 @@ func runVerify(args []string) {
 		fmt.Fprintf(os.Stderr, "verify: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Printf("ok: %s is intact\n", args[0])
+	if _, err := os.Stat(bundle.SidecarPath(args[0])); err == nil {
+		fmt.Printf("ok: %s is intact (archive checksum verified)\n", args[0])
+		return
+	}
+	fmt.Printf("ok: %s is intact (no .sha256 sidecar; archive checksum not checked)\n", args[0])
 }
 
 // runDiff runs the diff subcommand: `dockerdownloader diff <a> <b>`.
