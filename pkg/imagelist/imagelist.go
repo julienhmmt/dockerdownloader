@@ -144,12 +144,26 @@ func splitRef(ref string) (repo, tag, digest string) {
 	return repo, tag, digest
 }
 
+// dockerHubHosts are the host spellings that all denote Docker Hub.
+var dockerHubHosts = map[string]bool{
+	"docker.io":            true,
+	"index.docker.io":      true,
+	"registry-1.docker.io": true,
+}
+
 // normalizeName expands Docker Hub shorthand in a repository name into a
 // fully-qualified name, e.g. "redis" => "docker.io/library/redis" and
-// "mattermost/app" => "docker.io/mattermost/app". Names that already carry a
-// registry host are returned unchanged.
+// "mattermost/app" => "docker.io/mattermost/app". Docker Hub host aliases are
+// rewritten to docker.io, so "index.docker.io/nginx" and "nginx" are the same
+// name. Names on any other registry host are returned unchanged.
 func normalizeName(name string) string {
-	first, _, _ := strings.Cut(name, "/")
+	first, rest, hasSlash := strings.Cut(name, "/")
+	if hasSlash && rest != "" && dockerHubHosts[first] {
+		if !strings.Contains(rest, "/") {
+			rest = "library/" + rest
+		}
+		return "docker.io/" + rest
+	}
 	hasRegistry := strings.ContainsAny(first, ".:") || first == "localhost"
 	if !hasRegistry {
 		if !strings.Contains(name, "/") {
