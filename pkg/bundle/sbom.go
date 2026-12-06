@@ -66,7 +66,7 @@ type spdxRelation struct {
 // bytes are pretty-printed JSON.
 func buildSBOM(spec Spec, now time.Time) ([]byte, error) {
 	docNS := fmt.Sprintf("https://dockerdownloader.example/spdx/%s-%d",
-		spec.Name, now.Unix())
+		safeBundleName(spec.Name), now.Unix())
 	doc := spdxDocument{
 		SPDXVersion:       "SPDX-2.3",
 		DataLicense:       "CC0-1.0",
@@ -83,7 +83,7 @@ func buildSBOM(spec Spec, now time.Time) ([]byte, error) {
 		imgPkg := spdxPackage{
 			SPDXID:           pkgID,
 			Name:             img.SourceRef,
-			DownloadLocation: img.SourceRef,
+			DownloadLocation: "NOASSERTION", // SPDX 2.3 forbids a bare image ref here; the source ref is in Name and the purl
 			FilesAnalyzed:    false,
 			LicenseConcluded: "NOASSERTION",
 			LicenseDeclared:  "NOASSERTION",
