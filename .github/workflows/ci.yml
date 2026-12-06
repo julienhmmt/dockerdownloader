@@ -32,7 +32,7 @@ jobs:
         with:
           version: v2.15.0
           # Build from source with go.mod's Go: a prebuilt binary compiled with
-          # an older Go refuses a module targeting go1.27.3.
+          # an older Go refuses a module targeting go1.27.4.
           install-mode: goinstall
 
   govulncheck:
