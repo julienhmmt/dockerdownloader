@@ -146,8 +146,8 @@ so the key reports that and stays on Review.
 ## Configuration
 
 `~/.config/dockerdownloader/config.yaml`, or `-config <path>`. Precedence:
-CLI flags > config file > built-in defaults > environment (`HTTP_PROXY`, then
-`HTTPS_PROXY`, for the proxy only). A missing config file is not an error;
+CLI flags > config file > built-in defaults > environment (`HTTPS_PROXY` and
+`NO_PROXY`, read by Go's standard net/http, for the proxy only). A missing config file is not an error;
 defaults are used. Unknown keys are rejected, so a typo fails fast instead of
 silently falling back to a default.
 
