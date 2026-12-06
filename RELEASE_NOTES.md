@@ -1,44 +1,45 @@
-# dockerdownloader v0.0.3
+# dockerdownloader v0.0.4
 
-Maintenance release: security toolchain bump, reliability fixes, and dependency
-updates. No new features and no new runtime dependencies.
+Maintenance release from a full code audit: safer bundle output, correct proxy
+handling, and a few correctness fixes. No new runtime dependencies.
 
 ## Security
 
-- **Go 1.27.3 required.** Earlier 1.27.x releases ship the crypto/x509 flaw
-  GO-2026-6809, reachable through TLS registry pulls. Prebuilt binaries are
-  built with 1.27.3.
-- **Reject malformed resume digests.** `.digest` sidecars that are not
-  `sha256:<64 hex>` are refused, closing a `load.sh` injection path through a
-  tampered work dir.
+- **Go 1.27.4 required.** Fixes GO-2026-6859 in `net/http`, which `govulncheck`
+  reports for 1.27.3. Building from source needs Go 1.27.4+.
+- **Archive checksum sidecar.** Every bundle now gets `<bundle>.sha256` beside
+  it (`sha256sum -c` format). `verify` checks it first when present, so an
+  archive whose contents and inner `sha256sums.txt` were rewritten together no
+  longer passes. Deliver the sidecar over a separate channel for the full
+  benefit.
 
 ## Fixes
 
-- **Batch exit codes.** `batch` always removes its temporary work dir and exits
-  `3` when a bundle was written but some images failed. An interrupted download
-  writes no partial bundle; Ctrl-C while bundling cleans up and exits `130`.
-  Exit codes are documented in the README.
-- **Safe re-pulls.** Tarballs are written to a temp file and renamed on success,
-  so a failed re-pull never truncates a cached tarball. A pull whose digest
-  cannot be resolved now fails instead of producing an unpinned image.
-- **No pointless retries.** Permanent registry errors (401, 403, 404, ...) fail
-  immediately; 408, 429, 5xx and network errors are still retried.
-- **Full-disk preflight.** A disk with 0 bytes free now fails the free-space
-  check instead of being treated as unknown.
-- **TUI retry handling.** A cancelled retry reports its images as failures
-  instead of dropping them, `r` with no failures is a no-op, and a new pass
-  waits for a cancelled one to stop writing.
+- **Partial bundles no longer overwrite complete ones.** When some images
+  failed (`batch` exit `3`, or `c` in the TUI), the archive is named
+  `<name>-partial-bundle.tar.<ext>`.
+- **Proxy environment.** The tool no longer copies `HTTP_PROXY` into its own
+  config. With no `https_proxy` set, pulls use Go's standard handling, so
+  `HTTPS_PROXY` wins and `NO_PROXY` is honoured. An explicit `https_proxy` /
+  `-proxy` still applies to every registry.
+- **Bundle disk check.** `min_free_disk_mb` is also checked on the output dir
+  before the bundle is built, so a full disk fails early instead of after the
+  compress step.
+- **SBOM.** `sbom.spdx.json` now uses `NOASSERTION` for `downloadLocation` and
+  a sanitized document namespace, so strict SPDX validators accept it.
+- **Docker Hub spellings.** `nginx:1.27`, `docker.io/nginx:1.27` and
+  `index.docker.io/library/nginx:1.27` are one image: deduplicated and retagged
+  identically. Destinations for `index.docker.io` and `registry-1.docker.io`
+  sources change to `docker.io/...`.
 
-## Dependencies
+## Internal
 
-bubbletea v2.1.1, klauspost/compress v1.20.3, golang.org/x/sync v0.24.0,
-golang.org/x/sys v0.49.0, and transitive updates. `govulncheck` reports no
-vulnerabilities.
+- `imagelist.SplitRef` is exported and shared with the SBOM code.
 
 ## Install
 
 ```sh
-go install github.com/julienhmmt/dockerdownloader@v0.0.3
+go install github.com/julienhmmt/dockerdownloader@v0.0.4
 ```
 
 Or download the archive for your platform below (Linux, macOS, Windows on
@@ -46,8 +47,8 @@ amd64 and arm64; `checksums.txt` covers every artifact).
 
 ## Compatibility
 
-Bundles produced by v0.0.2 remain valid. Building from source requires
-Go 1.27.3+.
+Bundles produced by v0.0.3 remain valid and verify without a sidecar. Building
+from source requires Go 1.27.4+.
 
 ## License
 

@@ -159,6 +159,8 @@ resume: false
 # Example: "http://proxy.domain.local:3128"
 # If left empty here and unset on the CLI, registry pulls use HTTPS_PROXY (and
 # NO_PROXY) from the environment, as Go's standard net/http does.
+# An explicit proxy here (or -proxy) is used for every registry and bypasses
+# NO_PROXY; leave it empty to let NO_PROXY apply.
 # The URL is validated at startup, so a malformed value fails once with a
 # clear message instead of once per image after the download has begun.
 # CLI: -proxy
