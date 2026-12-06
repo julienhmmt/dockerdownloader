@@ -21,17 +21,17 @@ Module: `github.com/julienhmmt/dockerdownloader` · Go **1.27.4+** · License **
 
 ## Commands (Makefile)
 
-| Target | Command | Notes |
-| ------ | ------- | ----- |
-| Build | `make build` | `go build -o dockerdownloader .` |
-| Release build | `make build-release` | stripped + trimpath |
-| Test | `make test` | `go test ./... -count=1` |
-| Test + race | `make test-race` | **required** before done (pipeline is concurrent) |
-| Lint | `make go-lint` | golangci-lint v2.15.0, built from source with the module's Go (go1.27.4) |
-| Vet | `make go-vet` | |
-| Vulns | `make govulncheck` | |
-| Security suite | `make security` | vet + lint + vuln |
-| Install | `make install` | |
+| Target         | Command              | Notes                                                                    |
+| -------------- | -------------------- | ------------------------------------------------------------------------ |
+| Build          | `make build`         | `go build -o dockerdownloader .`                                         |
+| Release build  | `make build-release` | stripped + trimpath                                                      |
+| Test           | `make test`          | `go test ./... -count=1`                                                 |
+| Test + race    | `make test-race`     | **required** before done (pipeline is concurrent)                        |
+| Lint           | `make go-lint`       | golangci-lint v2.15.0, built from source with the module's Go (go1.27.4) |
+| Vet            | `make go-vet`        |                                                                          |
+| Vulns          | `make govulncheck`   |                                                                          |
+| Security suite | `make security`      | vet + lint + vuln                                                        |
+| Install        | `make install`       |                                                                          |
 
 Single package: `go test ./pkg/pipeline/ -run TestName -v`
 
@@ -44,19 +44,19 @@ Load (images.yaml) → Review (TUI) → Download (parallel registry.Save)
 
 Entry: `main.go` loads `config`, merges CLI flags, validates compression/theme,
 resolves the work dir, then loads + validates the image list (fail closed for any
-present-but-invalid list; a *missing* file opens the TUI with an empty list so
+present-but-invalid list; a _missing_ file opens the TUI with an empty list so
 the user can add images or purge the work-dir cache) and hands it to `tui.Run`.
 The TUI owns screens; `pkg/pipeline` owns orchestration.
 
-| Package | Responsibility | Key APIs |
-| ------- | -------------- | -------- |
-| `pkg/config` | YAML + defaults | `Config`, `Default()`, `Load`, `LoadRequired` |
+| Package         | Responsibility                              | Key APIs                                                                    |
+| --------------- | ------------------------------------------- | --------------------------------------------------------------------------- |
+| `pkg/config`    | YAML + defaults                             | `Config`, `Default()`, `Load`, `LoadRequired`                               |
 | `pkg/imagelist` | The input list and all reference arithmetic | `Load`, `Parse`, `ValidRef`, `PullRef`, `Retag`, `SplitRef`, `ValidateDest` |
-| `pkg/registry` | Daemonless pull | `Puller.Save(ctx, src, dest, path, onBytes) (digest, err)` |
-| `pkg/bundle` | Archive + verify | `Create(Spec)`, `Verify`, `Diff`; codecs in `compress.go` |
-| `pkg/pipeline` | Orchestration | `NewSession`, `Download`, `Bundle`, `BundlePartial`; seam `imageSaver` |
-| `pkg/log` | File logger | silent / info / debug |
-| `internal/tui` | Bubble Tea UI | model / update / view / commands split |
+| `pkg/registry`  | Daemonless pull                             | `Puller.Save(ctx, src, dest, path, onBytes) (digest, err)`                  |
+| `pkg/bundle`    | Archive + verify                            | `Create(Spec)`, `Verify`, `Diff`; codecs in `compress.go`                   |
+| `pkg/pipeline`  | Orchestration                               | `NewSession`, `Download`, `Bundle`, `BundlePartial`; seam `imageSaver`      |
+| `pkg/log`       | File logger                                 | silent / info / debug                                                       |
+| `internal/tui`  | Bubble Tea UI                               | model / update / view / commands split                                      |
 
 ## Design invariants (do not break)
 
@@ -123,15 +123,15 @@ inside it: it is the out-of-band archive checksum that `verify` checks first.
 
 ## Where to put new code
 
-| Change | Location |
-| ------ | -------- |
-| New CLI flag / config field | `pkg/config` + `main.go` + README + `config.example.yaml` |
-| List parsing, ref validation, retagging | `pkg/imagelist` (unit tests first) |
-| Pull / save / auth / progress | `pkg/registry` |
-| Archive contents / load.sh / verify | `pkg/bundle` |
-| Concurrency / retry / resume / disk | `pkg/pipeline` |
-| New TUI screen or keybinding | `internal/tui` (messages → update → view) |
-| Platform-specific syscall | build-tagged files next to caller |
+| Change                                  | Location                                                  |
+| --------------------------------------- | --------------------------------------------------------- |
+| New CLI flag / config field             | `pkg/config` + `main.go` + README + `config.example.yaml` |
+| List parsing, ref validation, retagging | `pkg/imagelist` (unit tests first)                        |
+| Pull / save / auth / progress           | `pkg/registry`                                            |
+| Archive contents / load.sh / verify     | `pkg/bundle`                                              |
+| Concurrency / retry / resume / disk     | `pkg/pipeline`                                            |
+| New TUI screen or keybinding            | `internal/tui` (messages → update → view)                 |
+| Platform-specific syscall               | build-tagged files next to caller                         |
 
 ## Hard rules
 

@@ -83,8 +83,8 @@ Confirm before deleting cached images:
 
 `ctrl+t` opens the theme menu and previews each palette live:
 
-| Light | Dark | High contrast | Ocean | Matrix |
-| ----- | ---- | ------------- | ----- | ------ |
+| Light                                              | Dark                                             | High contrast                                                      | Ocean                                              | Matrix                                               |
+| -------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------ | -------------------------------------------------- | ---------------------------------------------------- |
 | ![Light](img/dockerdownload-0.0.4-theme-light.png) | ![Dark](img/dockerdownload-0.0.4-theme-dark.png) | ![High contrast](img/dockerdownload-0.0.4-theme-high-contrast.png) | ![Ocean](img/dockerdownload-0.0.4-theme-ocean.png) | ![Matrix](img/dockerdownload-0.0.4-theme-matrix.png) |
 
 ## Airgapped side
@@ -101,10 +101,10 @@ image before pushing, so an older local tag cannot replace the bundled content.
 It fails closed if `sha256sums.txt` or a checksum tool is missing, and
 honours:
 
-| Variable | Effect |
-| -------- | ------ |
-| `ENGINE=podman` | Use podman instead of docker |
-| `DRY_RUN=1` | Print the commands without running them |
+| Variable        | Effect                                  |
+| --------------- | --------------------------------------- |
+| `ENGINE=podman` | Use podman instead of docker            |
+| `DRY_RUN=1`     | Print the commands without running them |
 
 ## The image list
 
@@ -188,13 +188,13 @@ bundle of the same name.
 
 ## TUI keys
 
-| Screen | Keys |
-| ------ | ---- |
-| Review | `space` toggle · `A` select/deselect all · `a` add image · `d` delete · `j`/`k` move · `pgup`/`pgdn` page · `g`/`G` jump · `p` purge cache · `enter` download · `esc` quit |
-| Purge | `space` toggle · `a` all · `j`/`k` move · `pgup`/`pgdn` page · `g`/`G` jump · `enter` confirm · `esc` back |
-| Download | `esc` cancel (keeps what already downloaded) |
-| Failures | `j`/`k` move · `r` retry failed · `c` continue with what downloaded · `q` abort |
-| Any | `ctrl+t` theme menu · `ctrl+c` quit |
+| Screen   | Keys                                                                                                                                                                       |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Review   | `space` toggle · `A` select/deselect all · `a` add image · `d` delete · `j`/`k` move · `pgup`/`pgdn` page · `g`/`G` jump · `p` purge cache · `enter` download · `esc` quit |
+| Purge    | `space` toggle · `a` all · `j`/`k` move · `pgup`/`pgdn` page · `g`/`G` jump · `enter` confirm · `esc` back                                                                 |
+| Download | `esc` cancel (keeps what already downloaded)                                                                                                                               |
+| Failures | `j`/`k` move · `r` retry failed · `c` continue with what downloaded · `q` abort                                                                                            |
+| Any      | `ctrl+t` theme menu · `ctrl+c` quit                                                                                                                                        |
 
 `p` lists the image tarballs cached under `work_dir/images/` so you can delete
 individual ones and reclaim disk; a confirmation screen shows the count and the
@@ -214,16 +214,16 @@ silently falling back to a default.
 See [config.example.yaml](config.example.yaml) for every field with its default.
 The ones that matter most:
 
-| Field | Default | Notes |
-| ----- | ------- | ----- |
-| `registry_prefix` | `""` | Destination registry. Empty means no retagging. |
-| `platform` | `linux/amd64` | One platform per run. |
-| `images_file` | `images.yaml` | TUI input list. |
-| `bundle_name` | `images` | Output file is `<name>-bundle.tar.gz`. |
-| `compression` | `gzip` | `zstd` gives smaller bundles. |
-| `min_free_disk_mb` | `2048` | Checked on the work dir before the download starts, and on the output dir before the bundle is built (it needs about the size of the image tarballs). `0` disables both checks. |
-| `work_dir` | `""` | Fixed path enables `resume` and keeps tarballs between runs; purge cached tarballs in the TUI with `p`. |
-| `resume` | `false` | Reuse tarballs from a prior run instead of re-pulling. Reuse is keyed on source ref, destination, and platform; changing `registry_prefix` or `platform` re-pulls. |
+| Field              | Default       | Notes                                                                                                                                                                           |
+| ------------------ | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `registry_prefix`  | `""`          | Destination registry. Empty means no retagging.                                                                                                                                 |
+| `platform`         | `linux/amd64` | One platform per run.                                                                                                                                                           |
+| `images_file`      | `images.yaml` | TUI input list.                                                                                                                                                                 |
+| `bundle_name`      | `images`      | Output file is `<name>-bundle.tar.gz`.                                                                                                                                          |
+| `compression`      | `gzip`        | `zstd` gives smaller bundles.                                                                                                                                                   |
+| `min_free_disk_mb` | `2048`        | Checked on the work dir before the download starts, and on the output dir before the bundle is built (it needs about the size of the image tarballs). `0` disables both checks. |
+| `work_dir`         | `""`          | Fixed path enables `resume` and keeps tarballs between runs; purge cached tarballs in the TUI with `p`.                                                                         |
+| `resume`           | `false`       | Reuse tarballs from a prior run instead of re-pulling. Reuse is keyed on source ref, destination, and platform; changing `registry_prefix` or `platform` re-pulls.              |
 
 Set `SOURCE_DATE_EPOCH` (Unix seconds) to make bundles reproducible: identical
 inputs then produce byte-identical archives, so a bundle can be content-addressed
