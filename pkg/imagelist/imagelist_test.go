@@ -261,3 +261,84 @@ func TestRefs(t *testing.T) {
 	assert.Equal(t, []string{"a:1", "b:2"}, imagelist.Refs(imgs))
 	assert.Empty(t, imagelist.Refs(nil))
 }
+
+func TestParse_CollapsesDockerHubSpellings(t *testing.T) {
+	// Every spelling of one Docker Hub image is one entry: the host aliases
+	// and the implicit library/ namespace must not make them distinct.
+	tests := []struct {
+		name string
+		refs []string
+		want string
+	}{
+		{"shorthand and explicit host", []string{"nginx:1.27", "docker.io/nginx:1.27"}, "nginx:1.27"},
+		{"shorthand and index alias", []string{"nginx:1.27", "index.docker.io/library/nginx:1.27"}, "nginx:1.27"},
+		{"all three spellings", []string{"nginx:1.27", "docker.io/nginx:1.27", "index.docker.io/library/nginx:1.27"}, "nginx:1.27"},
+		{"registry-1 alias", []string{"nginx:1.27", "registry-1.docker.io/library/nginx:1.27"}, "nginx:1.27"},
+		{"namespaced user repo", []string{"mattermost/app:1", "index.docker.io/mattermost/app:1"}, "mattermost/app:1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			data := "images:\n"
+			for _, r := range tt.refs {
+				data += "  - " + r + "\n"
+			}
+			imgs, err := imagelist.Parse([]byte(data))
+			require.NoError(t, err)
+			require.Len(t, imgs, 1)
+			assert.Equal(t, tt.want, imgs[0].Ref)
+		})
+	}
+}
+
+func TestPullRef_DockerHubAliases(t *testing.T) {
+	tests := []struct {
+		ref  string
+		want string
+	}{
+		{"docker.io/nginx:1.27", "docker.io/library/nginx:1.27"},
+		{"docker.io/library/nginx:1.27", "docker.io/library/nginx:1.27"},
+		{"index.docker.io/nginx:1.27", "docker.io/library/nginx:1.27"},
+		{"index.docker.io/library/nginx:1.27", "docker.io/library/nginx:1.27"},
+		{"registry-1.docker.io/nginx:1.27", "docker.io/library/nginx:1.27"},
+		{"index.docker.io/mattermost/app:1", "docker.io/mattermost/app:1"},
+		{"docker.io/mattermost/app@" + sha256Hex, "docker.io/mattermost/app@" + sha256Hex},
+		// Non-Hub registries keep their host untouched.
+		{"quay.io/nginx:1", "quay.io/nginx:1"},
+		{"ghcr.io/org/app:1", "ghcr.io/org/app:1"},
+		{"localhost:5000/x:1", "localhost:5000/x:1"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.ref, func(t *testing.T) {
+			assert.Equal(t, tt.want, imagelist.PullRef(tt.ref))
+		})
+	}
+}
+
+func TestRetag_DockerHubAliases(t *testing.T) {
+	tests := []struct {
+		ref  string
+		want string
+	}{
+		{"docker.io/nginx:1.27", "r.local/docker.io/library/nginx:1.27"},
+		{"index.docker.io/library/nginx:1.27", "r.local/docker.io/library/nginx:1.27"},
+		{"registry-1.docker.io/nginx:1.27", "r.local/docker.io/library/nginx:1.27"},
+		{"nginx:1.27", "r.local/docker.io/library/nginx:1.27"},
+		{"quay.io/nginx:1.27", "r.local/quay.io/nginx:1.27"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.ref, func(t *testing.T) {
+			assert.Equal(t, tt.want, imagelist.Retag(tt.ref, "r.local"))
+		})
+	}
+}
+
+func TestValidateDest_DockerHubAliasesCollide(t *testing.T) {
+	// Spellings of one image must not reach the pipeline as distinct destinations.
+	imgs := []imagelist.Image{
+		{Ref: "nginx:1.27"},
+		{Ref: "docker.io/nginx:1.27"},
+	}
+	err := imagelist.ValidateDest(imgs, "r.local")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "both retag to")
+}
