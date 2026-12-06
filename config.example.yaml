@@ -21,7 +21,7 @@
 #   1. CLI flags (when set / non-sentinel)
 #   2. Values in this file
 #   3. Built-in defaults (see each field below)
-#   4. Environment fallback (proxy only: HTTP_PROXY, then HTTPS_PROXY)
+#   4. Environment (proxy only: Go's standard HTTPS_PROXY / NO_PROXY, used when no proxy is set above)
 #
 # Unset YAML fields keep their defaults (Load unmarshals onto Default()).
 # A missing config file is not an error: defaults are used as-is.
@@ -155,8 +155,8 @@ resume: false
 
 # Proxy URL for registry image pulls.
 # Example: "http://proxy.domain.local:3128"
-# If left empty here and unset on the CLI, falls back to HTTP_PROXY, then
-# HTTPS_PROXY from the environment.
+# If left empty here and unset on the CLI, registry pulls use HTTPS_PROXY (and
+# NO_PROXY) from the environment, as Go's standard net/http does.
 # The URL is validated at startup, so a malformed value fails once with a
 # clear message instead of once per image after the download has begun.
 # CLI: -proxy

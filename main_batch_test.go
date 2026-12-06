@@ -36,7 +36,7 @@ func pushRandomImage(t *testing.T, ref string) {
 // args that keep every side effect (temp work dir, output) under t.TempDir().
 func batchFixture(t *testing.T, refs ...string) (args []string, tempParent, outputDir string) {
 	t.Helper()
-	// applyProxyEnv would route the loopback test registry through a host proxy.
+	// Keep the host's proxy env out of the test so it cannot affect the loopback registry.
 	t.Setenv("HTTP_PROXY", "")
 	t.Setenv("HTTPS_PROXY", "")
 	dir := t.TempDir()
