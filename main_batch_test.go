@@ -70,7 +70,7 @@ func TestRunBatch_PartialFailureExitsNonZeroWithBundle(t *testing.T) {
 
 	assert.Equal(t, exitPartial, runBatch(args))
 
-	bundles, err := filepath.Glob(filepath.Join(outputDir, "*-bundle.tar.*"))
+	bundles, err := filepath.Glob(filepath.Join(outputDir, "*-bundle.tar.gz"))
 	require.NoError(t, err)
 	assert.Len(t, bundles, 1, "the images that did download are still bundled")
 	assertNoTempWorkDir(t, tempParent)
@@ -91,7 +91,7 @@ func TestRunBatch_AllImagesFailRemovesTempWorkDir(t *testing.T) {
 
 	assert.Equal(t, exitError, runBatch(args))
 
-	bundles, err := filepath.Glob(filepath.Join(outputDir, "*-bundle.tar.*"))
+	bundles, err := filepath.Glob(filepath.Join(outputDir, "*-bundle.tar.gz"))
 	require.NoError(t, err)
 	assert.Empty(t, bundles)
 	assertNoTempWorkDir(t, tempParent)

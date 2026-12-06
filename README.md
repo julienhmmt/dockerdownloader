@@ -107,6 +107,13 @@ dockerdownloader diff <a> <b>                       # image-level diff of two bu
 dockerdownloader version
 ```
 
+Each bundle also gets a `<bundle>.sha256` sidecar beside it (`sha256sum -c`
+format). It is written outside the archive, so an archive whose contents and
+`sha256sums.txt` were rewritten together still fails `verify`. Copy the `.sha256`
+file with the bundle, and ideally deliver it over a separate channel. `verify`
+checks it when present and reports whether the archive checksum was verified.
+`sha256sum -c <bundle>.sha256` also works.
+
 ### Flags
 
 Every config field has a flag. `-config` and `-images` are the common ones;
