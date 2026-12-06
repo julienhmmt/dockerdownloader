@@ -30,6 +30,19 @@ func TestBuildOpts_ProxyAndAuthTogether(t *testing.T) {
 	assert.Len(t, opts, 4)
 }
 
+// With no proxy configured, no transport option is added, so crane falls back
+// to remote.DefaultTransport, whose Proxy is http.ProxyFromEnvironment (honors
+// HTTPS_PROXY and NO_PROXY). Adding a transport here would bypass that.
+func TestBuildOpts_NoProxyAddsNoTransport(t *testing.T) {
+	ctx := context.Background()
+	p := NewPuller("linux/amd64", "", false, log.Discard())
+	opts, err := p.buildOpts(ctx)
+	require.NoError(t, err)
+	// platform + context only
+	assert.Len(t, opts, 2)
+	assert.Nil(t, p.transportForTest())
+}
+
 func TestBuildOpts_BadPlatformErrors(t *testing.T) {
 	p := NewPuller("not/a/platform/extra", "", false, log.Discard())
 	_, err := p.buildOpts(context.Background())

@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/julienhmmt/dockerdownloader/pkg/imagelist"
 	"github.com/julienhmmt/dockerdownloader/pkg/version"
 )
 
@@ -66,7 +67,7 @@ type spdxRelation struct {
 // bytes are pretty-printed JSON.
 func buildSBOM(spec Spec, now time.Time) ([]byte, error) {
 	docNS := fmt.Sprintf("https://dockerdownloader.example/spdx/%s-%d",
-		spec.Name, now.Unix())
+		safeBundleName(spec.Name), now.Unix())
 	doc := spdxDocument{
 		SPDXVersion:       "SPDX-2.3",
 		DataLicense:       "CC0-1.0",
@@ -83,7 +84,7 @@ func buildSBOM(spec Spec, now time.Time) ([]byte, error) {
 		imgPkg := spdxPackage{
 			SPDXID:           pkgID,
 			Name:             img.SourceRef,
-			DownloadLocation: img.SourceRef,
+			DownloadLocation: "NOASSERTION", // SPDX 2.3 forbids a bare image ref here; the source ref is in Name and the purl
 			FilesAnalyzed:    false,
 			LicenseConcluded: "NOASSERTION",
 			LicenseDeclared:  "NOASSERTION",
@@ -127,7 +128,7 @@ func parseDigest(d string) (algo, value string) {
 // unambiguous. The previous "pkg:oci/<sourceRef>" form put a tag inside the
 // name, which strict purl consumers reject.
 func imagePURL(img ImageEntry) string {
-	repo, tag, digest := splitImageRef(img.SourceRef)
+	repo, tag, digest := imagelist.SplitRef(img.SourceRef)
 	version := digest
 	if version == "" {
 		version = tag
@@ -144,20 +145,4 @@ func imagePURL(img ImageEntry) string {
 		purl += "?repository_url=" + repo
 	}
 	return purl
-}
-
-// splitImageRef separates an image reference into repository, tag, and digest.
-// The tag and digest are returned without their separators. A registry port
-// colon is not mistaken for a tag separator.
-func splitImageRef(ref string) (repo, tag, digest string) {
-	repo = strings.TrimSpace(ref)
-	if at := strings.Index(repo, "@"); at >= 0 {
-		digest = repo[at+1:]
-		repo = repo[:at]
-	}
-	if colon := strings.LastIndex(repo, ":"); colon >= 0 && !strings.Contains(repo[colon+1:], "/") {
-		tag = repo[colon+1:]
-		repo = repo[:colon]
-	}
-	return repo, tag, digest
 }

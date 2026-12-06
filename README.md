@@ -107,6 +107,13 @@ dockerdownloader diff <a> <b>                       # image-level diff of two bu
 dockerdownloader version
 ```
 
+Each bundle also gets a `<bundle>.sha256` sidecar beside it (`sha256sum -c`
+format). It is written outside the archive, so an archive whose contents and
+`sha256sums.txt` were rewritten together still fails `verify`. Copy the `.sha256`
+file with the bundle, and ideally deliver it over a separate channel. `verify`
+checks it when present and reports whether the archive checksum was verified.
+`sha256sum -c <bundle>.sha256` also works.
+
 ### Flags
 
 Every config field has a flag. `-config` and `-images` are the common ones;
@@ -148,8 +155,8 @@ so the key reports that and stays on Review.
 ## Configuration
 
 `~/.config/dockerdownloader/config.yaml`, or `-config <path>`. Precedence:
-CLI flags > config file > built-in defaults > environment (`HTTP_PROXY`, then
-`HTTPS_PROXY`, for the proxy only). A missing config file is not an error;
+CLI flags > config file > built-in defaults > environment (`HTTPS_PROXY` and
+`NO_PROXY`, read by Go's standard net/http, for the proxy only). A missing config file is not an error;
 defaults are used. Unknown keys are rejected, so a typo fails fast instead of
 silently falling back to a default.
 
@@ -163,7 +170,7 @@ The ones that matter most:
 | `images_file` | `images.yaml` | TUI input list. |
 | `bundle_name` | `images` | Output file is `<name>-bundle.tar.gz`. |
 | `compression` | `gzip` | `zstd` gives smaller bundles. |
-| `min_free_disk_mb` | `2048` | Checked before the download starts. |
+| `min_free_disk_mb` | `2048` | Checked on the work dir before the download starts, and on the output dir before the bundle is built (it needs about the size of the image tarballs). `0` disables both checks. |
 | `work_dir` | `""` | Fixed path enables `resume` and keeps tarballs between runs; purge cached tarballs in the TUI with `p`. |
 | `resume` | `false` | Reuse tarballs from a prior run instead of re-pulling. Reuse is keyed on source ref, destination, and platform; changing `registry_prefix` or `platform` re-pulls. |
 

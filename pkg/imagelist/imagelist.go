@@ -126,12 +126,12 @@ func Refs(imgs []Image) []string {
 // and a digest cannot serve as a tag, so we fall back to "latest".
 const defaultTag = "latest"
 
-// splitRef separates an image reference into its repository name, tag, and
+// SplitRef separates an image reference into its repository name, tag, and
 // digest. The tag and digest are returned without their ":"/"@" separators and
 // are empty when absent. A reference may carry a tag, a digest, or both
 // ("repo:tag@sha256:..."); the digest is parsed first so a registry port colon
 // is not mistaken for a tag separator.
-func splitRef(ref string) (repo, tag, digest string) {
+func SplitRef(ref string) (repo, tag, digest string) {
 	repo = strings.TrimSpace(ref)
 	if at := strings.Index(repo, "@"); at >= 0 {
 		digest = repo[at+1:]
@@ -144,12 +144,26 @@ func splitRef(ref string) (repo, tag, digest string) {
 	return repo, tag, digest
 }
 
+// dockerHubHosts are the host spellings that all denote Docker Hub.
+var dockerHubHosts = map[string]bool{
+	"docker.io":            true,
+	"index.docker.io":      true,
+	"registry-1.docker.io": true,
+}
+
 // normalizeName expands Docker Hub shorthand in a repository name into a
 // fully-qualified name, e.g. "redis" => "docker.io/library/redis" and
-// "mattermost/app" => "docker.io/mattermost/app". Names that already carry a
-// registry host are returned unchanged.
+// "mattermost/app" => "docker.io/mattermost/app". Docker Hub host aliases are
+// rewritten to docker.io, so "index.docker.io/nginx" and "nginx" are the same
+// name. Names on any other registry host are returned unchanged.
 func normalizeName(name string) string {
-	first, _, _ := strings.Cut(name, "/")
+	first, rest, hasSlash := strings.Cut(name, "/")
+	if hasSlash && rest != "" && dockerHubHosts[first] {
+		if !strings.Contains(rest, "/") {
+			rest = "library/" + rest
+		}
+		return "docker.io/" + rest
+	}
 	hasRegistry := strings.ContainsAny(first, ".:") || first == "localhost"
 	if !hasRegistry {
 		if !strings.Contains(name, "/") {
@@ -180,7 +194,7 @@ func ValidRef(ref string) bool {
 	if !isImageRef(ref) {
 		return false
 	}
-	if repo, _, _ := splitRef(ref); strings.Trim(repo, "/") == "" {
+	if repo, _, _ := SplitRef(ref); strings.Trim(repo, "/") == "" {
 		return false
 	}
 	_, err := name.ParseReference(PullRef(ref), name.WeakValidation)
@@ -191,7 +205,7 @@ func ValidRef(ref string) bool {
 // preferred over a tag for precision, and the two are never combined because
 // registry clients reject "repo:tag@digest". Docker Hub shorthand is expanded.
 func PullRef(ref string) string {
-	repo, tag, digest := splitRef(ref)
+	repo, tag, digest := SplitRef(ref)
 	repo = normalizeName(repo)
 	switch {
 	case digest != "":
@@ -213,7 +227,7 @@ func PullRef(ref string) string {
 // cannot be tagged by digest) and references without a tag fall back to
 // "latest". A "repo:tag@digest" source therefore mirrors to "prefix/repo:tag".
 func Retag(ref, prefix string) string {
-	repo, tag, _ := splitRef(ref)
+	repo, tag, _ := SplitRef(ref)
 	repo = normalizeName(repo)
 	if tag == "" {
 		tag = defaultTag

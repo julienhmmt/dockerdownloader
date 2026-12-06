@@ -106,6 +106,9 @@ The TUI owns screens; `pkg/pipeline` owns orchestration.
 └── load.sh
 ```
 
+`<name>-bundle.tar.{gz|zst}.sha256` is written **beside** the archive, never
+inside it: it is the out-of-band archive checksum that `verify` checks first.
+
 ## Where to put new code
 
 | Change | Location |

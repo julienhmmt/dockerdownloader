@@ -50,7 +50,7 @@ func main() {
 	if *imagesPath != "" {
 		cfg.ImagesFile = *imagesPath
 	}
-	cfg = applyProxyEnv(applyDownloadFlags(cfg, *values, flag.CommandLine))
+	cfg = applyDownloadFlags(cfg, *values, flag.CommandLine)
 	cfg, err = resolveWorkDir(cfg)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
@@ -217,20 +217,6 @@ func flagPassed(fs *flag.FlagSet, name string) bool {
 	return passed
 }
 
-// applyProxyEnv fills cfg.HTTPSProxy from HTTP_PROXY/HTTPS_PROXY when it was not
-// set via CLI or config, returning the updated copy.
-func applyProxyEnv(cfg config.Config) config.Config {
-	if cfg.HTTPSProxy != "" {
-		return cfg
-	}
-	if envProxy := os.Getenv("HTTP_PROXY"); envProxy != "" {
-		cfg.HTTPSProxy = envProxy
-	} else if envProxy := os.Getenv("HTTPS_PROXY"); envProxy != "" {
-		cfg.HTTPSProxy = envProxy
-	}
-	return cfg
-}
-
 // resolveWorkDir validates the configured work dir (creating it if needed), or,
 // when none is set, resolves a writable base for temporary work dirs — the same
 // preflight the interactive path uses, so batch behaves identically. Any
@@ -286,7 +272,7 @@ func runBatch(args []string) int {
 		return exitError
 	}
 	cfg.ImagesFile = rest[0]
-	cfg = applyProxyEnv(applyDownloadFlags(cfg, *values, fs))
+	cfg = applyDownloadFlags(cfg, *values, fs)
 	if err := bundle.ValidateCompression(cfg.Compression); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return exitError
@@ -438,7 +424,11 @@ func runVerify(args []string) {
 		fmt.Fprintf(os.Stderr, "verify: %v\n", err)
 		os.Exit(1)
 	}
-	fmt.Printf("ok: %s is intact\n", args[0])
+	if _, err := os.Stat(bundle.SidecarPath(args[0])); err == nil {
+		fmt.Printf("ok: %s is intact (archive checksum verified)\n", args[0])
+		return
+	}
+	fmt.Printf("ok: %s is intact (no .sha256 sidecar; archive checksum not checked)\n", args[0])
 }
 
 // runDiff runs the diff subcommand: `dockerdownloader diff <a> <b>`.

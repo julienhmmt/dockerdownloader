@@ -66,7 +66,8 @@ type Config struct {
 	// for a smaller archive.
 	Compression string `yaml:"compression"`
 	// MinFreeDiskMB is the minimum free space, in MiB, required on the work
-	// directory's filesystem before a download starts. 0 disables the check.
+	// directory's filesystem before a download starts, and on the output
+	// directory's filesystem before the bundle is built. 0 disables both checks.
 	MinFreeDiskMB int `yaml:"min_free_disk_mb"`
 	// Resume, when true, reuses image tarballs already present in a persistent
 	// work directory instead of pulling them again. Only meaningful with a

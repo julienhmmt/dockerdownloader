@@ -36,7 +36,7 @@ func pushRandomImage(t *testing.T, ref string) {
 // args that keep every side effect (temp work dir, output) under t.TempDir().
 func batchFixture(t *testing.T, refs ...string) (args []string, tempParent, outputDir string) {
 	t.Helper()
-	// applyProxyEnv would route the loopback test registry through a host proxy.
+	// Keep the host's proxy env out of the test so it cannot affect the loopback registry.
 	t.Setenv("HTTP_PROXY", "")
 	t.Setenv("HTTPS_PROXY", "")
 	dir := t.TempDir()
@@ -70,7 +70,7 @@ func TestRunBatch_PartialFailureExitsNonZeroWithBundle(t *testing.T) {
 
 	assert.Equal(t, exitPartial, runBatch(args))
 
-	bundles, err := filepath.Glob(filepath.Join(outputDir, "*-bundle.tar.*"))
+	bundles, err := filepath.Glob(filepath.Join(outputDir, "*-bundle.tar.gz"))
 	require.NoError(t, err)
 	assert.Len(t, bundles, 1, "the images that did download are still bundled")
 	assert.Contains(t, filepath.Base(bundles[0]), "-partial-bundle.tar.", "a partial run must not use the complete bundle name")
@@ -92,7 +92,7 @@ func TestRunBatch_AllImagesFailRemovesTempWorkDir(t *testing.T) {
 
 	assert.Equal(t, exitError, runBatch(args))
 
-	bundles, err := filepath.Glob(filepath.Join(outputDir, "*-bundle.tar.*"))
+	bundles, err := filepath.Glob(filepath.Join(outputDir, "*-bundle.tar.gz"))
 	require.NoError(t, err)
 	assert.Empty(t, bundles)
 	assertNoTempWorkDir(t, tempParent)

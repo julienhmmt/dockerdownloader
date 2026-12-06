@@ -74,7 +74,10 @@ func readCapped(r io.Reader, limit int64) ([]byte, error) {
 	return data, nil
 }
 
-// Verify checks a bundle's integrity: every file listed in sha256sums.txt
+// Verify checks a bundle's integrity. If "<bundle>.sha256" sits beside the
+// archive, the whole archive's sha256 is compared against it first; that file
+// is out-of-band, so it catches an archive whose sha256sums.txt was rewritten.
+// Then every file listed in sha256sums.txt
 // (including load.sh) is re-hashed and compared, every archive entry is
 // confirmed to be listed in sha256sums.txt, and manifest.json is parsed to
 // confirm it is well-formed, its tool field matches, and every image entry
@@ -88,6 +91,9 @@ func readCapped(r io.Reader, limit int64) ([]byte, error) {
 // manifest.json are small metadata files held in memory for parsing, capped
 // by maxMetadataFileSize.
 func Verify(path string) error {
+	if err := checkSidecar(path); err != nil {
+		return err
+	}
 	stream, cln, err := openBundleStream(path)
 	if err != nil {
 		return err

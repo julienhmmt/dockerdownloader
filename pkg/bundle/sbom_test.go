@@ -2,6 +2,8 @@ package bundle
 
 import (
 	"encoding/json"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -36,12 +38,31 @@ func TestBuildSBOM_HasRequiredFields(t *testing.T) {
 	require.Len(t, doc.Packages, 2)
 	assert.Equal(t, "SPDXRef-Package-Image-1", doc.Packages[0].SPDXID)
 	assert.Equal(t, "quay.io/x:1", doc.Packages[0].Name)
+	// SPDX 2.3 allows only a URL, NONE or NOASSERTION here; a bare image ref is invalid.
+	for _, pkg := range doc.Packages {
+		assert.Equal(t, "NOASSERTION", pkg.DownloadLocation)
+	}
 	assert.Len(t, doc.Relationships, 2)
 	for _, rel := range doc.Relationships {
 		assert.Equal(t, "SPDXRef-DOCUMENT", rel.SPDXElementID)
 		assert.Equal(t, "DESCRIBES", rel.RelationshipType)
 		assert.True(t, strings.HasPrefix(rel.RelatedSPDXElement, "SPDXRef-Package-Image-"))
 	}
+}
+
+func TestBuildSBOM_DocumentNamespaceIsValidURI(t *testing.T) {
+	spec := Spec{Name: "my bundle/v1", Images: []ImageEntry{{SourceRef: "x:1"}}}
+	out, err := buildSBOM(spec, fixedTime)
+	require.NoError(t, err)
+	var doc spdxDocument
+	require.NoError(t, json.Unmarshal(out, &doc))
+	ns := doc.DocumentNamespace
+	assert.NotContains(t, ns, " ", "namespace must not contain whitespace")
+	u, err := url.Parse(ns)
+	require.NoError(t, err, "namespace must be a parseable URI")
+	assert.Equal(t, "https", u.Scheme)
+	assert.Equal(t, "/spdx/my_bundle_v1-"+strconv.FormatInt(fixedTime.Unix(), 10), u.Path,
+		"bundle name must be sanitized into a single path segment")
 }
 
 func TestBuildSBOM_PurlIsWellFormed(t *testing.T) {
