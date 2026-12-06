@@ -4,6 +4,8 @@ A single Go binary that pulls a list of container images and packages them into
 one integrity-checked `.tar.gz` / `.tar.zst` bundle for airgapped
 infrastructure. Interactive TUI, or headless for CI.
 
+![Image review](img/dockerdownload-0.0.4-1-image-review.png)
+
 - **No Docker daemon, no external binaries.** Images are pulled with
   [go-containerregistry](https://github.com/google/go-containerregistry), so the
   tool is one static binary with zero runtime dependencies.
@@ -18,6 +20,8 @@ infrastructure. Interactive TUI, or headless for CI.
 - **Fail closed on a bad list.** Every reference is validated before a single
   byte is pulled, and two entries that would retag to the same destination are
   rejected rather than silently overwriting each other.
+- **Themes.** `auto`, `light`, `dark`, `high-contrast`, `ocean`, and `matrix`;
+  set one with `-theme` or preview them live with `ctrl+t`.
 
 ## Install
 
@@ -48,6 +52,40 @@ dockerdownloader batch images.yaml
 ```
 
 Output: `archives/images-bundle.tar.gz` plus `archives/images-bundle.tar.gz.sha256`.
+
+## Screenshots
+
+Review the image list:
+
+![Image review](img/dockerdownload-0.0.4-1-image-review.png)
+
+Add an image manually:
+
+![Add image](img/dockerdownload-0.0.4-2-add-image.png)
+
+Download with per-image progress:
+
+![Downloading images](img/dockerdownload-0.0.4-3-downloading-images.png)
+
+Bundle created:
+
+![Bundle created](img/dockerdownload-0.0.4-4-bundle-created.png)
+
+Purge the persistent work-dir cache:
+
+![Purge cache](img/dockerdownload-0.0.4-5-purge-cache.png)
+
+Confirm before deleting cached images:
+
+![Confirm purge](img/dockerdownload-0.0.4-6-purge-confirm.png)
+
+### Themes
+
+`ctrl+t` opens the theme menu and previews each palette live:
+
+| Light | Dark | High contrast | Ocean | Matrix |
+| ----- | ---- | ------------- | ----- | ------ |
+| ![Light](img/dockerdownload-0.0.4-theme-light.png) | ![Dark](img/dockerdownload-0.0.4-theme-dark.png) | ![High contrast](img/dockerdownload-0.0.4-theme-high-contrast.png) | ![Ocean](img/dockerdownload-0.0.4-theme-ocean.png) | ![Matrix](img/dockerdownload-0.0.4-theme-matrix.png) |
 
 ## Airgapped side
 
@@ -119,6 +157,12 @@ format). It is written outside the archive, so an archive whose contents and
 file with the bundle, and ideally deliver it over a separate channel. `verify`
 checks it when present and reports whether the archive checksum was verified.
 `sha256sum -c <bundle>.sha256` also works.
+
+`dockerdownloader version` prints the binary identity. Release builds inject the
+tag; development builds report `dev` or the `git describe` value when built with
+`make build`.
+
+![Version and verify output](img/dockerdownload-0.0.4-version.png)
 
 ### Flags
 
