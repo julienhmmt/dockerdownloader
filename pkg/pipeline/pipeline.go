@@ -228,6 +228,9 @@ func (p *Pipeline) Download(ctx context.Context, session Session, refs []string,
 // and a temporary one is removed by the caller on exit.
 func (p *Pipeline) Bundle(entries []bundle.ImageEntry) (string, error) {
 	p.logger.Infof("creating bundle %q with %d images", p.cfg.BundleName, len(entries))
+	if err := p.checkOutputSpace(entries); err != nil {
+		return "", err
+	}
 	bundlePath, err := bundle.Create(bundle.Spec{
 		Name:        p.cfg.BundleName,
 		Platform:    p.cfg.Platform,
@@ -265,6 +268,43 @@ func (p *Pipeline) checkDiskSpace(dir string) error {
 			dir, free/mib, p.cfg.MinFreeDiskMB)
 	}
 	p.logger.Debugf("disk space ok: %d MiB free in %s", free/mib, dir)
+	return nil
+}
+
+// checkOutputSpace fails before the bundle is built when OutputDir cannot hold
+// a second full copy of the image tarballs. Compressed layers rarely shrink, so
+// the archive needs roughly the summed tarball size. Same skip rules as
+// checkDiskSpace: a 0 threshold, a missing tarball, or a stat error skips.
+func (p *Pipeline) checkOutputSpace(entries []bundle.ImageEntry) error {
+	if p.cfg.MinFreeDiskMB <= 0 {
+		return nil
+	}
+	var need uint64
+	for _, entry := range entries {
+		info, err := os.Stat(entry.TarPath)
+		if err != nil {
+			p.logger.Debugf("output disk check skipped: %v", err)
+			return nil
+		}
+		need += uint64(info.Size())
+	}
+	if need == 0 {
+		return nil
+	}
+	dir := p.cfg.OutputDir
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return fmt.Errorf("create output dir: %w", err)
+	}
+	free, err := statFreeBytes(dir)
+	if err != nil {
+		p.logger.Debugf("output disk check skipped: %v", err)
+		return nil
+	}
+	const mib = 1 << 20
+	if free < need {
+		return fmt.Errorf("insufficient disk space in %s for bundle: %d MiB free, need about %d MiB",
+			dir, free/mib, (need+mib-1)/mib)
+	}
 	return nil
 }
 
