@@ -11,6 +11,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/julienhmmt/dockerdownloader/pkg/bundle"
+	"github.com/julienhmmt/dockerdownloader/pkg/config"
+	"github.com/julienhmmt/dockerdownloader/pkg/log"
 	"github.com/julienhmmt/dockerdownloader/pkg/pipeline"
 )
 
@@ -113,4 +116,17 @@ func TestShutdown_DoesNotHangWhenPassCommandNeverRan(t *testing.T) {
 		t.Fatal("shutdown hung waiting on a pass whose command never ran")
 	}
 	assert.False(t, queued.download.start(), "a pass claimed by shutdown must not start afterwards")
+}
+
+func TestBundleCmd_PartialUsesPartialName(t *testing.T) {
+	tarPath := filepath.Join(t.TempDir(), "img.tar")
+	require.NoError(t, os.WriteFile(tarPath, []byte("x"), 0o644))
+	cfg := config.Default()
+	cfg.OutputDir = t.TempDir()
+	pl := pipeline.New(cfg, log.Discard())
+	entries := []bundle.ImageEntry{{TarPath: tarPath, SourceRef: "a:1", DestRef: "r/a:1"}}
+
+	msg, ok := bundleCmd(pl, entries, true)().(doneMsg)
+	require.True(t, ok)
+	assert.Contains(t, filepath.Base(msg.bundlePath), "-partial-bundle.tar.")
 }

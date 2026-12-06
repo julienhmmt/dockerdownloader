@@ -73,6 +73,7 @@ func TestRunBatch_PartialFailureExitsNonZeroWithBundle(t *testing.T) {
 	bundles, err := filepath.Glob(filepath.Join(outputDir, "*-bundle.tar.*"))
 	require.NoError(t, err)
 	assert.Len(t, bundles, 1, "the images that did download are still bundled")
+	assert.Contains(t, filepath.Base(bundles[0]), "-partial-bundle.tar.", "a partial run must not use the complete bundle name")
 	assertNoTempWorkDir(t, tempParent)
 }
 

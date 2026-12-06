@@ -653,6 +653,33 @@ func TestBundle_WritesArchive(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestBundlePartial_UsesPartialName(t *testing.T) {
+	// A run with failures must not overwrite the complete bundle of the same
+	// name, so the partial archive carries a -partial suffix.
+	work := t.TempDir()
+	out := t.TempDir()
+	tarPath := filepath.Join(work, "nginx_1.27.tar")
+	writeMinimalTar(t, tarPath)
+
+	pl := newTestPipeline(&fakeSaver{}, 1)
+	pl.cfg.OutputDir = out
+	pl.cfg.BundleName = "prod"
+	entries := []bundle.ImageEntry{{TarPath: tarPath, SourceRef: "nginx:1.27", DestRef: "rgy.local/nginx:1.27"}}
+
+	path, err := pl.BundlePartial(entries)
+	require.NoError(t, err)
+	assert.Equal(t, filepath.Join(out, "prod-partial-bundle.tar.gz"), path)
+	_, err = os.Stat(path)
+	require.NoError(t, err)
+}
+
+func TestBundlePartial_NoImagesRejected(t *testing.T) {
+	pl := newTestPipeline(&fakeSaver{}, 1)
+	pl.cfg.OutputDir = t.TempDir()
+	_, err := pl.BundlePartial(nil)
+	assert.ErrorContains(t, err, "no images to bundle")
+}
+
 func TestTarballName_SanitizesUnsafeChars(t *testing.T) {
 	// The sanitized prefix is preserved for readability; a short hash of the
 	// original ref is appended so distinct refs cannot collide on one filename.
