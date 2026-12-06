@@ -51,10 +51,10 @@ The TUI owns screens; `pkg/pipeline` owns orchestration.
 | Package | Responsibility | Key APIs |
 | ------- | -------------- | -------- |
 | `pkg/config` | YAML + defaults | `Config`, `Default()`, `Load`, `LoadRequired` |
-| `pkg/imagelist` | The input list and all reference arithmetic | `Load`, `Parse`, `ValidRef`, `PullRef`, `Retag`, `ValidateDest` |
+| `pkg/imagelist` | The input list and all reference arithmetic | `Load`, `Parse`, `ValidRef`, `PullRef`, `Retag`, `SplitRef`, `ValidateDest` |
 | `pkg/registry` | Daemonless pull | `Puller.Save(ctx, src, dest, path, onBytes) (digest, err)` |
 | `pkg/bundle` | Archive + verify | `Create(Spec)`, `Verify`, `Diff`; codecs in `compress.go` |
-| `pkg/pipeline` | Orchestration | `NewSession`, `Download`, `Bundle`; seam `imageSaver` |
+| `pkg/pipeline` | Orchestration | `NewSession`, `Download`, `Bundle`, `BundlePartial`; seam `imageSaver` |
 | `pkg/log` | File logger | silent / info / debug |
 | `internal/tui` | Bubble Tea UI | model / update / view / commands split |
 
@@ -78,12 +78,15 @@ The TUI owns screens; `pkg/pipeline` owns orchestration.
 5. **Retry**: `saveWithRetry` exponential backoff; cancellable via context.
    Tests shrink `retryBaseDelay`.
 6. **Preflight**: compression codec, theme, proxy URL, work dir, output dir, free
-   disk (`-min-free-mb`) fail before the long download path.
+   disk (`-min-free-mb`) fail before the long download path. The same floor
+   is re-checked on the output dir before `Bundle` builds the archive (about
+   the size of the tarballs is needed).
 7. **Bundle integrity**: every file hashed into `sha256sums.txt`, and `Verify`
    rejects both a mismatch and an archive entry the manifest does not list.
    Generated `load.sh` verifies checksums, refuses to run when
    `sha256sums.txt` or a checksum tool is missing, is idempotent, honors
-   `DRY_RUN=1` and `ENGINE`.
+   `DRY_RUN=1` and `ENGINE`. `Create` also writes `<bundle>.sha256` beside the
+   archive; `Verify` checks it first when present.
 8. **A bundle always has images**: `bundle.Create` rejects an empty image set,
    and the TUI refuses to start a download with nothing selected.
 9. **Resume**: with a fixed `-work-dir` + `-resume`, reuse existing tarballs and
@@ -93,6 +96,15 @@ The TUI owns screens; `pkg/pipeline` owns orchestration.
    architecture no longer matches the bundle's provenance. A tarball with no
    `.meta` (older binary) is not reused. `Bundle` deliberately does **not**
    delete work-dir tarballs, so `-resume` can rebuild without re-pulling.
+10. **Partial bundles never overwrite complete ones**: when any image failed
+    (`batch` exit 3, TUI `c` with failures), `BundlePartial` names the archive
+    `<name>-partial-bundle.tar.<ext>`.
+11. **Canonical Docker Hub names**: `imagelist` rewrites `docker.io`,
+    `index.docker.io` and `registry-1.docker.io` to `docker.io/library/...`
+    (or `docker.io/<org>/...`), so spellings of one image dedupe and retag
+    identically.
+12. **Proxy**: with no `https_proxy`, pulls use Go's `ProxyFromEnvironment`
+    (`HTTPS_PROXY`, `NO_PROXY`); do not re-implement env handling.
 
 ## Bundle layout
 

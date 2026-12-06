@@ -12,7 +12,9 @@ infrastructure. Interactive TUI, or headless for CI.
   `load.sh` pushes straight into your airgapped registry.
 - **Verified end to end.** Every file in the bundle is hashed into
   `sha256sums.txt`; `load.sh` refuses to load anything if the checksums do not
-  match, and `dockerdownloader verify` re-checks a bundle offline.
+  match, and `dockerdownloader verify` re-checks a bundle offline. A
+  `<bundle>.sha256` file written beside the archive lets you check the whole
+  archive on the far side of the transfer.
 - **Fail closed on a bad list.** Every reference is validated before a single
   byte is pulled, and two entries that would retag to the same destination are
   rejected rather than silently overwriting each other.
@@ -45,11 +47,12 @@ dockerdownloader                                   # TUI: review, then enter
 dockerdownloader batch images.yaml
 ```
 
-Output: `archives/images-bundle.tar.gz`.
+Output: `archives/images-bundle.tar.gz` plus `archives/images-bundle.tar.gz.sha256`.
 
 ## Airgapped side
 
 ```sh
+sha256sum -c images-bundle.tar.gz.sha256          # archive checksum (copy the .sha256 with the bundle)
 tar xzf images-bundle.tar.gz -C /tmp/bundle
 cd /tmp/bundle && ./load.sh
 ```
@@ -74,7 +77,10 @@ images:
   - docker.io/library/redis:7.2
 ```
 
-- Docker Hub shorthand is expanded (`redis:7` → `docker.io/library/redis:7`).
+- Docker Hub shorthand is expanded (`redis:7` → `docker.io/library/redis:7`),
+  and the host spellings `docker.io`, `index.docker.io` and
+  `registry-1.docker.io` all mean the same image, so `nginx:1.27` and
+  `docker.io/nginx:1.27` collapse to one entry.
 - Digest-pinned references are accepted; the destination is still a tag, because
   a docker-archive tarball cannot be tagged by digest.
 - Entries are de-duplicated by canonical reference, and the list is validated
@@ -156,8 +162,9 @@ so the key reports that and stays on Review.
 
 `~/.config/dockerdownloader/config.yaml`, or `-config <path>`. Precedence:
 CLI flags > config file > built-in defaults > environment (`HTTPS_PROXY` and
-`NO_PROXY`, read by Go's standard net/http, for the proxy only). A missing config file is not an error;
-defaults are used. Unknown keys are rejected, so a typo fails fast instead of
+`NO_PROXY`, read by Go's standard net/http, for the proxy only). An explicit
+`https_proxy` / `-proxy` is used for every registry and bypasses `NO_PROXY`.
+A missing config file is not an error; defaults are used. Unknown keys are rejected, so a typo fails fast instead of
 silently falling back to a default.
 
 See [config.example.yaml](config.example.yaml) for every field with its default.
