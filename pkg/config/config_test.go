@@ -24,7 +24,8 @@ func TestValidateProxy(t *testing.T) {
 		{"invalid port", "http://[::1]:namedport", true},
 		{"missing scheme", "proxy.domain.local:3128", true},
 		{"missing host", "http://", true},
-		{"unsupported scheme is still parseable", "ftp://proxy:21", false},
+		{"valid socks5", "socks5://proxy:1080", false},
+		{"unsupported scheme", "ftp://proxy:21", true},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

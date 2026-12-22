@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"sync"
+	"sync/atomic"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -11,31 +12,31 @@ import (
 	"github.com/julienhmmt/dockerdownloader/pkg/pipeline"
 )
 
-// downloadPass tracks one download pass so other code can wait for its
-// workers to stop writing into the work dir. Bubble Tea may exit without ever
+// workPass tracks one background step (a download pass or a bundle build) so
+// other code can wait for it to stop writing to disk. Bubble Tea may exit without ever
 // running a queued command, so the command and shutdown race to claim the
 // pass: shutdown only waits on done when the command really started.
-type downloadPass struct {
+type workPass struct {
 	claim sync.Once
 	ran   bool
-	// done is closed once Download has returned.
+	// done is closed once the step has returned.
 	done chan struct{}
 }
 
-func newDownloadPass() *downloadPass {
-	return &downloadPass{done: make(chan struct{})}
+func newWorkPass() *workPass {
+	return &workPass{done: make(chan struct{})}
 }
 
 // start claims the pass for its command; it reports false when shutdown
 // claimed it first, in which case the command must not start.
-func (p *downloadPass) start() bool {
+func (p *workPass) start() bool {
 	p.claim.Do(func() { p.ran = true })
 	return p.ran
 }
 
 // wait blocks until the pass's workers have stopped, or returns at once when
 // its command never started (and now never will).
-func (p *downloadPass) wait() {
+func (p *workPass) wait() {
 	p.claim.Do(func() {})
 	if p.ran {
 		<-p.done
@@ -43,7 +44,7 @@ func (p *downloadPass) wait() {
 }
 
 // running reports whether the pass's Download has not returned yet.
-func (p *downloadPass) running() bool {
+func (p *workPass) running() bool {
 	select {
 	case <-p.done:
 		return false
@@ -55,18 +56,22 @@ func (p *downloadPass) running() bool {
 // downloadCmd saves the given image refs in a goroutine, streaming per-image
 // progress over the model's channel. It returns immediately; progress is
 // consumed by waitForActivity, and the pass ends with a downloadDoneMsg.
-func downloadCmd(ctx context.Context, pl *pipeline.Pipeline, session pipeline.Session, refs []string, activity chan tea.Msg, pass *downloadPass) tea.Cmd {
+func downloadCmd(ctx context.Context, pl *pipeline.Pipeline, session pipeline.Session, refs []string, activity chan tea.Msg, pass *workPass) tea.Cmd {
 	return func() tea.Msg {
 		if !pass.start() {
 			return nil
 		}
 		go func() {
+			var failed atomic.Int64
 			entries, failures, err := pl.Download(ctx, session, refs,
 				func(current, total int, ref string, perr error) {
+					if perr != nil {
+						failed.Add(1)
+					}
 					// Non-blocking: per-image progress is advisory. A slow terminal
 					// could otherwise stall worker goroutines holding concurrency slots.
 					select {
-					case activity <- progressMsg{current: current, total: total, ref: ref, err: perr}:
+					case activity <- progressMsg{current: current, total: total, failed: int(failed.Load()), ref: ref}:
 					default:
 					}
 				},
@@ -104,13 +109,18 @@ func sendOrCancel(ctx context.Context, activity chan tea.Msg, msg tea.Msg) {
 
 // bundleCmd assembles the downloaded entries into the final archive. partial
 // marks a bundle built while some images failed, which gets a -partial name.
-func bundleCmd(pl *pipeline.Pipeline, entries []bundle.ImageEntry, partial bool) tea.Cmd {
+// Cancelling ctx removes the unfinished archive; pass lets shutdown wait for it.
+func bundleCmd(ctx context.Context, pl *pipeline.Pipeline, entries []bundle.ImageEntry, partial bool, pass *workPass) tea.Cmd {
 	return func() tea.Msg {
+		if !pass.start() {
+			return nil
+		}
+		defer close(pass.done)
 		bundleFn := pl.Bundle
 		if partial {
 			bundleFn = pl.BundlePartial
 		}
-		path, err := bundleFn(entries)
+		path, err := bundleFn(ctx, entries)
 		if err != nil {
 			return errMsg{err}
 		}

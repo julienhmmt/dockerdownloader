@@ -121,28 +121,24 @@ func parseDigest(d string) (algo, value string) {
 	return "SHA256", d
 }
 
-// imagePURL renders a valid package-url for an OCI image. A purl requires an
-// "@version" component, so the pinned digest is used when present (it is the
-// precise identity of the image) and the tag is the fallback; the repository
-// path is carried as the repository_url qualifier so the reference stays
-// unambiguous. The previous "pkg:oci/<sourceRef>" form put a tag inside the
-// name, which strict purl consumers reject.
+// imagePURL renders a package-url for an OCI image. The version is the resolved
+// manifest digest, the precise identity of what was bundled, and is omitted when
+// unknown; the canonical repository and the tag are carried as qualifiers.
+// Slashes inside a qualifier value are percent-encoded and colons are not, as
+// ECMA-427 requires.
 func imagePURL(img ImageEntry) string {
-	repo, tag, digest := imagelist.SplitRef(img.SourceRef)
-	version := digest
-	if version == "" {
-		version = tag
+	repo, _, digest := imagelist.SplitRef(imagelist.PullRef(img.SourceRef))
+	_, tag, _ := imagelist.SplitRef(img.SourceRef)
+	if img.Digest != "" && img.Digest != "-" {
+		digest = img.Digest
 	}
-	name := repo
-	if i := strings.LastIndex(repo, "/"); i >= 0 {
-		name = repo[i+1:]
+	purl := "pkg:oci/" + repo[strings.LastIndex(repo, "/")+1:]
+	if digest != "" {
+		purl += "@" + digest
 	}
-	purl := "pkg:oci/" + name
-	if version != "" {
-		purl += "@" + version
-	}
-	if repo != "" {
-		purl += "?repository_url=" + repo
+	purl += "?repository_url=" + strings.ReplaceAll(repo, "/", "%2F")
+	if tag != "" {
+		purl += "&tag=" + tag
 	}
 	return purl
 }

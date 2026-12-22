@@ -43,6 +43,8 @@
 # Example: "rgy01.domain.local" → rgy01.domain.local/quay.io/argoproj/argocd:v3.2.6
 # Docker Hub shorthand is expanded first, so "redis:7" becomes
 #   rgy01.domain.local/docker.io/library/redis:7
+# Write host[:port][/path], without https://.
+# When empty, load.sh only loads the images (SKIP_PUSH=0 forces the push).
 # CLI: -registry-prefix
 # Default: "" (no retag prefix)
 registry_prefix: ""
@@ -62,6 +64,7 @@ registry_auth: false
 # filter). Common values: linux/amd64, linux/arm64.
 # One platform per run: to bundle two architectures of the same list, run twice
 # into differently named bundles.
+# An image published only for another platform fails instead of being bundled.
 # CLI: -platform
 # Default: "linux/amd64"
 platform: "linux/amd64"
@@ -126,7 +129,7 @@ retries: 2
 
 # Bundle archive codec:
 #   gzip  → .tar.gz (widest compatibility)
-#   zstd  → .tar.zst (typically smaller)
+#   zstd  → .tar.zst (about the same size: image layers are already compressed)
 # Invalid values fail at startup (fail-fast validation).
 # CLI: -compression
 # Default: "gzip"
@@ -147,6 +150,8 @@ min_free_disk_mb: 2048
 # whose embedded tag/architecture no longer matches the bundle.
 # Reuse requires matching .digest, .sha256, and .meta sidecars from a prior
 # successful pull; older work dirs without a .meta sidecar re-pull safely.
+# A tag that moved on the registry since (e.g. latest) is re-pulled; when the
+# registry cannot be reached, the cached tarball is kept.
 # CLI: -resume (flag enables only; cannot turn resume off from config via flag)
 # Default: false
 resume: false
@@ -161,6 +166,7 @@ resume: false
 # NO_PROXY) from the environment, as Go's standard net/http does.
 # An explicit proxy here (or -proxy) is used for every registry and bypasses
 # NO_PROXY; leave it empty to let NO_PROXY apply.
+# Supported schemes: http, https, socks5, socks5h.
 # The URL is validated at startup, so a malformed value fails once with a
 # clear message instead of once per image after the download has begun.
 # CLI: -proxy

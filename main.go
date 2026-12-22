@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 
 	"github.com/julienhmmt/dockerdownloader/internal/tui"
@@ -17,6 +18,7 @@ import (
 	"github.com/julienhmmt/dockerdownloader/pkg/imagelist"
 	"github.com/julienhmmt/dockerdownloader/pkg/log"
 	"github.com/julienhmmt/dockerdownloader/pkg/pipeline"
+	"github.com/julienhmmt/dockerdownloader/pkg/registry"
 	"github.com/julienhmmt/dockerdownloader/pkg/version"
 )
 
@@ -41,6 +43,11 @@ func main() {
 	values := registerDownloadFlags(flag.CommandLine)
 	theme := flag.String("theme", "", "TUI theme: auto (default, follow terminal), light, dark, high-contrast, ocean, or matrix")
 	flag.Parse()
+	if flag.NArg() > 0 {
+		fmt.Fprintf(os.Stderr, "error: unexpected argument %q\n", flag.Arg(0))
+		fmt.Fprintln(os.Stderr, "usage: dockerdownloader [flags] [-images images.yaml], or dockerdownloader batch [flags] <images.yaml>")
+		os.Exit(exitUsage)
+	}
 
 	cfg, err := loadConfig(flag.CommandLine, *configPath)
 	if err != nil {
@@ -51,7 +58,7 @@ func main() {
 		cfg.ImagesFile = *imagesPath
 	}
 	cfg = applyDownloadFlags(cfg, *values, flag.CommandLine)
-	cfg, err = resolveWorkDir(cfg)
+	cfg, err = preflight(cfg)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
@@ -61,15 +68,7 @@ func main() {
 	}
 	cfg.Theme = config.NormalizeTheme(cfg.Theme)
 
-	if err := bundle.ValidateCompression(cfg.Compression); err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(1)
-	}
 	if err := config.ValidateTheme(cfg.Theme); err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		os.Exit(1)
-	}
-	if err := config.ValidateProxy(cfg.HTTPSProxy); err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)
 	}
@@ -217,6 +216,33 @@ func flagPassed(fs *flag.FlagSet, name string) bool {
 	return passed
 }
 
+// preflight validates the settings and directories shared by the TUI and batch
+// paths before anything is downloaded: a bad value or an unwritable output dir
+// would otherwise sink the run after the pulls are done.
+func preflight(cfg config.Config) (config.Config, error) {
+	if err := bundle.ValidateCompression(cfg.Compression); err != nil {
+		return cfg, err
+	}
+	if err := registry.ValidatePlatform(cfg.Platform); err != nil {
+		return cfg, err
+	}
+	if err := imagelist.ValidatePrefix(cfg.RegistryPrefix); err != nil {
+		return cfg, err
+	}
+	cfg.HTTPSProxy = strings.TrimSpace(cfg.HTTPSProxy)
+	if err := config.ValidateProxy(cfg.HTTPSProxy); err != nil {
+		return cfg, err
+	}
+	cfg, err := resolveWorkDir(cfg)
+	if err != nil {
+		return cfg, err
+	}
+	if err := config.EnsureWritableDir(cfg.OutputDir); err != nil {
+		return cfg, fmt.Errorf("output dir is not usable: %w", err)
+	}
+	return cfg, nil
+}
+
 // resolveWorkDir validates the configured work dir (creating it if needed), or,
 // when none is set, resolves a writable base for temporary work dirs — the same
 // preflight the interactive path uses, so batch behaves identically. Any
@@ -273,23 +299,9 @@ func runBatch(args []string) int {
 	}
 	cfg.ImagesFile = rest[0]
 	cfg = applyDownloadFlags(cfg, *values, fs)
-	if err := bundle.ValidateCompression(cfg.Compression); err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		return exitError
-	}
-	if err := config.ValidateProxy(cfg.HTTPSProxy); err != nil {
-		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		return exitError
-	}
-	cfg, err = resolveWorkDir(cfg)
+	cfg, err = preflight(cfg)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
-		return exitError
-	}
-	// Fail fast before downloading anything: an unwritable output dir would
-	// otherwise sink the whole run at bundle time, after the pulls are done.
-	if err := config.EnsureWritableDir(cfg.OutputDir); err != nil {
-		fmt.Fprintf(os.Stderr, "error: output dir is not usable: %v\n", err)
 		return exitError
 	}
 	logger := createLogger(cfg)
@@ -310,27 +322,20 @@ func runBatch(args []string) int {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		return exitError
 	}
-	removeWorkDir := func() {
+	defer func() {
 		if session.TempWorkDir {
 			_ = os.RemoveAll(session.WorkDir)
 		}
-	}
-	defer removeWorkDir()
+	}()
 
 	entries, failures, err := pl.Download(ctx, session, refs, batchProgress, nil)
-	// Read before stop(), which cancels ctx. Then restore default signal
-	// handling: Bundle ignores ctx, so a second Ctrl-C must kill the process
-	// rather than be swallowed.
-	interrupted := ctx.Err() != nil
-	stop()
-	exitOnSignalDuringBundle(removeWorkDir)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "batch: %v\n", err)
 		return exitError
 	}
 	// An interrupted run holds only the images pulled so far; bundling them
 	// would ship a silently incomplete archive.
-	if interrupted {
+	if ctx.Err() != nil {
 		fmt.Fprintln(os.Stderr, "batch: interrupted, no bundle written")
 		return exitError
 	}
@@ -343,9 +348,13 @@ func runBatch(args []string) int {
 	}
 	var path string
 	if len(failures) > 0 {
-		path, err = pl.BundlePartial(entries)
+		path, err = pl.BundlePartial(ctx, entries)
 	} else {
-		path, err = pl.Bundle(entries)
+		path, err = pl.Bundle(ctx, entries)
+	}
+	if errors.Is(err, context.Canceled) {
+		fmt.Fprintln(os.Stderr, "batch: interrupted while bundling, no bundle written")
+		return exitError
 	}
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "batch: %v\n", err)
@@ -357,21 +366,6 @@ func runBatch(args []string) int {
 		return exitPartial
 	}
 	return exitOK
-}
-
-// exitOnSignalDuringBundle makes Ctrl-C/SIGTERM during the bundle step, which
-// ignores ctx, stop the process at once while still removing the temporary
-// work dir; os.Exit would otherwise skip the deferred cleanup. The handler
-// lives until the process exits, which is right after the bundle step.
-func exitOnSignalDuringBundle(cleanup func()) {
-	sigs := make(chan os.Signal, 1)
-	signal.Notify(sigs, os.Interrupt, syscall.SIGTERM)
-	go func() {
-		<-sigs
-		fmt.Fprintln(os.Stderr, "batch: interrupted while bundling, no bundle written")
-		cleanup()
-		os.Exit(130)
-	}()
 }
 
 // batchProgress prints one line per finished image to stdout.

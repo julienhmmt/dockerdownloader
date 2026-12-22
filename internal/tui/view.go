@@ -76,9 +76,6 @@ func (m model) renderHelp(help string) string {
 // viewReview renders the image checklist inside the app frame. Only a window
 // of rows is drawn so long lists remain navigable on short terminals.
 func (m model) viewReview() string {
-	title := fmt.Sprintf("Images · %s", m.cfg.BundleName)
-	subtitle := fmt.Sprintf("%d selected of %d", m.countSelected(), len(m.reviewImages))
-
 	var rows strings.Builder
 	if len(m.reviewImages) == 0 {
 		rows.WriteString(m.styles.muted.Render(fmt.Sprintf(
@@ -128,9 +125,16 @@ func (m model) viewReview() string {
 		}
 	}
 
+	return m.reviewScreen(rows.String())
+}
+
+// reviewScreen frames the image rows with the review title, settings, and help.
+func (m model) reviewScreen(rows string) string {
+	title := fmt.Sprintf("Images · %s", m.cfg.BundleName)
+	subtitle := fmt.Sprintf("%d selected of %d", m.countSelected(), len(m.reviewImages))
 	meta := m.styles.muted.Render(fmt.Sprintf("prefix %s · platform %s · out %s",
 		m.cfg.RegistryPrefix, m.cfg.Platform, m.cfg.OutputDir))
-	body := lipgloss.JoinVertical(lipgloss.Left, rows.String(), "", meta)
+	body := lipgloss.JoinVertical(lipgloss.Left, rows, "", meta)
 	help := "space toggle · A all · a add · d delete · j/k move · pgup/pgdn page · g/G jump · p purge · enter download · ctrl+t themes · esc quit"
 	if len(m.reviewImages) == 0 {
 		help = "a add · p purge · ctrl+t themes · esc quit"
@@ -166,20 +170,21 @@ func (m model) viewDownloading() string {
 	sort.Strings(refs)
 	for _, ref := range refs {
 		p := m.imageProgress[ref]
-		lines = append(lines, fmt.Sprintf("%s %s %s",
-			m.miniBar(p.written, p.total, 20), ref, m.byteLabel(p.written, p.total)))
+		bar, label := m.miniBar(p.written, p.total, 20), m.byteLabel(p.written, p.total)
+		refWidth := max(8, m.reviewFrameInnerWidth()-lipgloss.Width(bar)-lipgloss.Width(label)-2)
+		lines = append(lines, fmt.Sprintf("%s %s %s", bar, truncateMiddle(ref, refWidth), label))
 	}
 	if len(refs) == 0 {
 		lines = append(lines, m.styles.muted.Render(fmt.Sprintf("%s waiting for first bytes…", m.spinner.View())))
 	}
 
-	if len(m.failures) > 0 {
-		lines = append(lines, m.styles.errorMsg.Render(
-			fmt.Sprintf("%d failed so far", len(m.failures))))
+	if m.downFailed > 0 {
+		lines = append(lines, "", m.styles.errorMsg.Render(
+			fmt.Sprintf("%d failed so far", m.downFailed)))
 	}
 
 	body := lipgloss.JoinVertical(lipgloss.Left, lines...)
-	return m.screen("Downloading images", "", body, "esc cancel · ctrl+t themes · ctrl+c quit")
+	return m.screen("Downloading images", "", body, "esc cancel · ctrl+c quit")
 }
 
 // miniBar renders a width-cell ASCII progress bar for (written/total).
@@ -217,7 +222,7 @@ func (m model) byteLabel(written, total int64) string {
 }
 
 // viewBundling renders the brief archive-assembly step.
-// Bundle ignores ctx, so Esc is a no-op; only ctrl+c aborts the whole process.
+// Esc is a no-op here; ctrl+c aborts the whole process.
 func (m model) viewBundling() string {
 	body := lipgloss.JoinVertical(lipgloss.Left,
 		fmt.Sprintf("%s %s", m.spinner.View(), m.styles.primary.Render("Assembling bundle…")),
@@ -246,7 +251,7 @@ func (m model) viewDownloadReview() string {
 		if index == m.failCursor {
 			cursor = "▸ "
 		}
-		line := cursor + f.Ref
+		line := cursor + truncateMiddle(f.Ref, rowWidth-2)
 		if index == m.failCursor {
 			line = m.styles.hover.Width(rowWidth).Render(line)
 		} else {
@@ -254,7 +259,7 @@ func (m model) viewDownloadReview() string {
 		}
 		rows.WriteString(line)
 		rows.WriteString("\n")
-		rows.WriteString(m.styles.muted.Render("    " + errLine(f.Err)))
+		rows.WriteString(m.styles.muted.Render("    " + truncateMiddle(errLine(f.Err), rowWidth-4)))
 		if index < end-1 {
 			rows.WriteString("\n")
 		}
@@ -264,22 +269,39 @@ func (m model) viewDownloadReview() string {
 		rows.WriteString(m.styles.faint.Render(fmt.Sprintf("↓ %d more", len(m.failures)-end)))
 	}
 
+	return m.failureScreen(rows.String())
+}
+
+// failureScreen frames the failure rows with the counts and help. When the
+// selected failure's error is too long for its row, it is shown in full below.
+func (m model) failureScreen(rows string) string {
+	detail := ""
+	if m.failCursor >= 0 && m.failCursor < len(m.failures) {
+		full := errLine(m.failures[m.failCursor].Err)
+		if width := m.reviewFrameInnerWidth(); lipgloss.Width(full) > width-4 {
+			detail = "\n" + m.styles.muted.Width(width).Render(full)
+		}
+	}
 	ok := m.styles.muted.Render(fmt.Sprintf("%d downloaded successfully", len(m.entries)))
 	footer := "j/k move · r retry failed · q abort"
 	if len(m.entries) > 0 {
 		footer = fmt.Sprintf("j/k move · r retry failed · c continue with %d · q abort", len(m.entries))
 	}
 
-	body := lipgloss.JoinVertical(lipgloss.Left,
+	parts := []string{
 		m.styles.errorMsg.Render(fmt.Sprintf("%d image(s) failed to download", len(m.failures))),
 		"",
-		rows.String(),
-		"",
-		ok,
-		"",
-		m.renderHelp(footer),
-	)
-	return m.frame(body)
+		rows,
+	}
+	if detail != "" {
+		parts = append(parts, detail)
+	}
+	parts = append(parts, "", ok)
+	if m.status != "" {
+		parts = append(parts, "", m.styles.errorMsg.Render(m.status))
+	}
+	parts = append(parts, "", m.renderHelp(footer))
+	return m.frame(lipgloss.JoinVertical(lipgloss.Left, parts...))
 }
 
 // humanBytes formats a byte count with a binary unit suffix, e.g. 1536 -> "1.5 KiB".
@@ -368,9 +390,6 @@ func bundleSizeHint(path string) string {
 // viewPurge renders the work-dir cache as a selectable list so the user can
 // reclaim disk by deleting individual cached image tarballs.
 func (m model) viewPurge() string {
-	title := "Cached images"
-	subtitle := fmt.Sprintf("%d selected of %d · %s", m.countCacheSelected(), len(m.cacheEntries), m.pipeline.CacheDir())
-
 	var rows strings.Builder
 	start, visible := m.cacheViewport()
 	end := min(start+visible, len(m.cacheEntries))
@@ -415,7 +434,14 @@ func (m model) viewPurge() string {
 		rows.WriteString(m.styles.faint.Render(fmt.Sprintf("↓ %d more", len(m.cacheEntries)-end)))
 	}
 
-	body := lipgloss.JoinVertical(lipgloss.Left, rows.String(), "",
+	return m.purgeScreen(rows.String())
+}
+
+// purgeScreen frames the cache rows with the purge title and help.
+func (m model) purgeScreen(rows string) string {
+	title := "Cached images"
+	subtitle := fmt.Sprintf("%d selected of %d · %s", m.countCacheSelected(), len(m.cacheEntries), m.pipeline.CacheDir())
+	body := lipgloss.JoinVertical(lipgloss.Left, rows, "",
 		m.styles.muted.Render("Deleting a cached image frees disk; it is re-pulled on the next run."))
 	return m.screen(title, subtitle, body,
 		"space toggle · a all · j/k move · pgup/pgdn page · g/G jump · enter purge · ctrl+t themes · esc back")
@@ -425,20 +451,26 @@ func (m model) viewPurge() string {
 // entries, showing the count and total size that will be freed.
 func (m model) viewPurgeConfirm() string {
 	selected := m.selectedCacheEntries()
-	var rows strings.Builder
-	for i, entry := range selected {
-		rows.WriteString(m.styles.selected.Render(entry.Name))
-		rows.WriteString("  ")
-		rows.WriteString(m.styles.muted.Render(humanBytes(entry.Size)))
-		if i < len(selected)-1 {
-			rows.WriteString("\n")
-		}
+	_, visible := m.listViewport(len(selected), 0, m.chromeRows(model.purgeConfirmScreen), 1)
+	lines := make([]string, 0, visible+1)
+	for _, entry := range selected[:visible] {
+		size := humanBytes(entry.Size)
+		name := truncateMiddle(entry.Name, max(8, m.reviewFrameInnerWidth()-lipgloss.Width(size)-2))
+		lines = append(lines, m.styles.selected.Render(name)+"  "+m.styles.muted.Render(size))
 	}
+	if hidden := len(selected) - visible; hidden > 0 {
+		lines = append(lines, m.styles.faint.Render(fmt.Sprintf("↓ %d more", hidden)))
+	}
+	return m.purgeConfirmScreen(strings.Join(lines, "\n"))
+}
+
+// purgeConfirmScreen frames the entries about to be deleted with the question.
+func (m model) purgeConfirmScreen(rows string) string {
 	body := lipgloss.JoinVertical(lipgloss.Left,
 		m.styles.errorMsg.Render(fmt.Sprintf("Delete %d cached image(s), freeing %s?",
-			len(selected), humanBytes(m.selectedCacheBytes()))),
+			m.countCacheSelected(), humanBytes(m.selectedCacheBytes()))),
 		"",
-		rows.String(),
+		rows,
 	)
 	return m.screen("Confirm purge", m.pipeline.CacheDir(), body, "y confirm · n cancel")
 }
@@ -465,7 +497,11 @@ func (m model) viewError() string {
 	if m.err != nil {
 		lines = append(lines, m.err.Error())
 	}
-	lines = append(lines, "", m.renderHelp("ctrl+t themes · q quit"))
+	help := "ctrl+t themes · q quit"
+	if m.canRetryBundle() {
+		help = "r retry bundle · " + help
+	}
+	lines = append(lines, "", m.renderHelp(help))
 	return m.frame(lipgloss.JoinVertical(lipgloss.Left, lines...))
 }
 

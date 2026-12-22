@@ -1,15 +1,16 @@
 module github.com/julienhmmt/dockerdownloader
 
-// go1.27.4 is the minimum: earlier 1.27.x patch releases ship the crypto/x509
-// flaw GO-2026-6809, reachable through the TLS registry pulls. The go directive
+// go1.27.5 is the minimum: earlier 1.27.x patch releases ship
+// standard library flaws reachable through registry pulls (latest: GO-2026-7038,
+// GO-2026-7049, GO-2026-7051, GO-2026-7052). The go directive
 // (not a separate toolchain line) enforces it, so neither a local build nor
 // CI (actions/setup-go reads go-version-file) can compile with an older
-// stdlib. With GOTOOLCHAIN=auto, the go command downloads go1.27.4 when the
+// stdlib. With GOTOOLCHAIN=auto, the go command downloads go1.27.5 when the
 // host is older.
 //
 // golangci-lint refuses a module whose go version is newer than the Go it
 // was built with, so CI builds it from source with this toolchain.
-go 1.27.4
+go 1.27.5
 
 require (
 	charm.land/bubbles/v2 v2.2.1

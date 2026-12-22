@@ -89,6 +89,26 @@ func Parse(data []byte) ([]Image, error) {
 	return out, nil
 }
 
+// ValidatePrefix reports whether prefix is usable as a destination registry
+// prefix: "host[:port][/path]", with no URL scheme and no empty path segment.
+// name.NewTag alone accepts "https://host", which no container engine can load.
+func ValidatePrefix(prefix string) error {
+	prefix = strings.TrimRight(prefix, "/")
+	if prefix == "" {
+		return nil
+	}
+	if strings.Contains(prefix, "://") {
+		return fmt.Errorf("invalid registry prefix %q: remove the URL scheme (want host[:port][/path])", prefix)
+	}
+	if strings.HasPrefix(prefix, "/") || strings.Contains(prefix, "//") {
+		return fmt.Errorf("invalid registry prefix %q: empty path segment", prefix)
+	}
+	if _, err := name.NewTag(prefix + "/image:tag"); err != nil {
+		return fmt.Errorf("invalid registry prefix %q: invalid destination: %w", prefix, err)
+	}
+	return nil
+}
+
 // ValidateDest reports whether the given images retag to distinct, valid
 // destination references under prefix. Two sources that mirror to the same
 // destination would overwrite each other on the airgapped side (docker load
@@ -97,6 +117,9 @@ func Parse(data []byte) ([]Image, error) {
 // malformed registry prefix — is rejected here so the run fails at startup
 // instead of after a full download.
 func ValidateDest(imgs []Image, prefix string) error {
+	if err := ValidatePrefix(prefix); err != nil {
+		return err
+	}
 	seen := make(map[string]string, len(imgs))
 	for _, img := range imgs {
 		dest := Retag(img.Ref, prefix)
@@ -175,14 +198,10 @@ func normalizeName(name string) string {
 }
 
 // isImageRef applies light heuristics to reject values that are clearly not
-// image references (empty strings, templated leftovers, plain words).
+// image references (empty strings, templated leftovers, text with spaces).
 func isImageRef(ref string) bool {
 	ref = strings.TrimSpace(ref)
-	if ref == "" || strings.ContainsAny(ref, " \t\n{}") {
-		return false
-	}
-	// A real reference carries a tag, a digest, or a registry path separator.
-	return strings.Contains(ref, ":") || strings.Contains(ref, "@") || strings.Contains(ref, "/")
+	return ref != "" && !strings.ContainsAny(ref, " \t\n{}")
 }
 
 // ValidRef reports whether ref is acceptable as a container image reference

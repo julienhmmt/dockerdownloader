@@ -3,6 +3,7 @@ package bundle
 import (
 	"archive/tar"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -244,7 +245,7 @@ func TestBuildLoadScript_QuotesAndCountsImages(t *testing.T) {
 	script := buildLoadScript([]ImageEntry{
 		{TarPath: "/work/images/a.tar", DestRef: "rgy.local/a:1"},
 		{TarPath: "/work/images/b.tar", DestRef: "rgy.local/b:2"},
-	})
+	}, false)
 	assert.Contains(t, script, "load_and_push 'images/a.tar' 'rgy.local/a:1'")
 	assert.Contains(t, script, "load_and_push 'images/b.tar' 'rgy.local/b:2'")
 	assert.Contains(t, script, `"$ENGINE" load -i "$DIR/$1"`)
@@ -289,7 +290,7 @@ func TestBuildLoadScript_IsValidShell(t *testing.T) {
 	script := buildLoadScript([]ImageEntry{
 		{TarPath: "/work/images/a.tar", DestRef: "rgy.local/a:1", Digest: "sha256:abc"},
 		{TarPath: "/work/images/b.tar", DestRef: "rgy.local/b:2"},
-	})
+	}, false)
 	path := writeTemp(t, t.TempDir(), "load.sh", script)
 	out, err := exec.Command("sh", "-n", path).CombinedOutput()
 	require.NoError(t, err, "sh -n failed: %s", out)
@@ -303,7 +304,7 @@ func TestBuildLoadScript_RefusesWithoutChecksums(t *testing.T) {
 		t.Skip("sh not available")
 	}
 	dir := t.TempDir()
-	script := buildLoadScript([]ImageEntry{{TarPath: "/work/images/a.tar", DestRef: "rgy.local/a:1"}})
+	script := buildLoadScript([]ImageEntry{{TarPath: "/work/images/a.tar", DestRef: "rgy.local/a:1"}}, false)
 	path := writeTemp(t, dir, "load.sh", script)
 	cmd := exec.Command("sh", path)
 	cmd.Dir = dir
@@ -410,4 +411,99 @@ func TestCreate_SidecarFailureRemovesBundle(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, files, 1, "only the blocking sidecar directory may remain")
 	assert.Equal(t, "c-bundle.tar.gz.sha256", files[0].Name())
+}
+
+// runLoadScript builds the load.sh of a two-image bundle, runs it with a fake
+// engine that fails pushes of the first image, and returns its output.
+func runLoadScript(t *testing.T, loadOnly bool, env ...string) (string, error) {
+	t.Helper()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh not available")
+	}
+	work, dir := t.TempDir(), t.TempDir()
+	path, err := Create(Spec{Name: "load", OutputDir: dir, LoadOnly: loadOnly, Images: []ImageEntry{
+		{TarPath: writeTemp(t, work, "a.tar", "a"), SourceRef: "a:1", DestRef: "r/a:1"},
+		{TarPath: writeTemp(t, work, "b.tar", "b"), SourceRef: "b:1", DestRef: "r/b:1"},
+	}})
+	require.NoError(t, err)
+	contents, _ := readArchive(t, path)
+	for name, content := range contents {
+		require.NoError(t, os.MkdirAll(filepath.Dir(filepath.Join(dir, name)), 0o755))
+		writeTemp(t, dir, name, content)
+	}
+	engine := writeTemp(t, dir, "engine", "#!/bin/sh\necho \"engine:$*\"\n[ \"$*\" != 'push r/a:1' ]\n")
+	require.NoError(t, os.Chmod(engine, 0o755))
+	cmd := exec.Command("sh", filepath.Join(dir, "load.sh"))
+	cmd.Env = append(append(os.Environ(), "ENGINE="+engine), env...)
+	out, err := cmd.CombinedOutput()
+	return string(out), err
+}
+
+func TestLoadScript_FailedPushDoesNotStopTheOthers(t *testing.T) {
+	out, err := runLoadScript(t, false)
+	require.Error(t, err, "a failed push must still fail the script")
+	assert.Contains(t, out, "push failed: r/a:1")
+	assert.Contains(t, out, "engine:push r/b:1")
+	assert.Contains(t, out, "1 of 2 image(s) failed")
+}
+
+func TestLoadScript_SkipPush(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		loadOnly bool
+		env      []string
+		pushes   bool
+	}{
+		{"SKIP_PUSH=1 only loads", false, []string{"SKIP_PUSH=1"}, false},
+		{"load-only bundle only loads", true, nil, false},
+		{"SKIP_PUSH=0 forces the push", true, []string{"SKIP_PUSH=0"}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := runLoadScript(t, tc.loadOnly, tc.env...)
+			assert.Equal(t, 2, strings.Count(out, "engine:load"))
+			assert.Equal(t, tc.pushes, strings.Contains(out, "engine:push"))
+			assert.Equal(t, tc.pushes, err != nil, "%s", out)
+		})
+	}
+}
+
+func TestCreate_ArchiveIsWorldReadableAndMatchesSidecar(t *testing.T) {
+	path, err := Create(Spec{Name: "c", OutputDir: t.TempDir(), Images: []ImageEntry{
+		{TarPath: writeTemp(t, t.TempDir(), "i.tar", "x"), SourceRef: "x:1", DestRef: "r/x:1", Digest: "sha256:abc"},
+	}})
+	require.NoError(t, err)
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o644), info.Mode().Perm())
+	require.NoError(t, Verify(path))
+}
+
+func TestCreateContext_CancelledLeavesNothing(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	out := t.TempDir()
+	_, err := CreateContext(ctx, Spec{Name: "c", OutputDir: out, Images: []ImageEntry{
+		{TarPath: writeTemp(t, t.TempDir(), "i.tar", "x"), SourceRef: "x:1", DestRef: "r/x:1"},
+	}})
+	require.ErrorIs(t, err, context.Canceled)
+	left, err := os.ReadDir(out)
+	require.NoError(t, err)
+	assert.Empty(t, left, "the unfinished archive must be removed")
+}
+
+func TestVerify_RejectsTruncatedTrailer(t *testing.T) {
+	for _, codec := range []string{"gzip", "zstd"} {
+		t.Run(codec, func(t *testing.T) {
+			path, err := Create(Spec{Name: "c", OutputDir: t.TempDir(), Compression: codec, Images: []ImageEntry{
+				{TarPath: writeTemp(t, t.TempDir(), "i.tar", "x"), SourceRef: "x:1", DestRef: "r/x:1", Digest: "sha256:abc"},
+			}})
+			require.NoError(t, err)
+			require.NoError(t, os.Remove(SidecarPath(path)))
+			require.NoError(t, Verify(path))
+			info, err := os.Stat(path)
+			require.NoError(t, err)
+			require.NoError(t, os.Truncate(path, info.Size()-4))
+			assert.Error(t, Verify(path))
+		})
+	}
 }

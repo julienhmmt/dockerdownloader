@@ -62,8 +62,7 @@ type Config struct {
 	// pull, on top of the initial try, using exponential backoff. Negative
 	// values are treated as 0.
 	Retries int `yaml:"retries"`
-	// Compression selects the bundle archive codec: "gzip" (default) or "zstd"
-	// for a smaller archive.
+	// Compression selects the bundle archive codec: "gzip" (default) or "zstd".
 	Compression string `yaml:"compression"`
 	// MinFreeDiskMB is the minimum free space, in MiB, required on the work
 	// directory's filesystem before a download starts, and on the output
@@ -148,7 +147,12 @@ func ValidateProxy(rawURL string) error {
 	if u.Scheme == "" || u.Host == "" {
 		return fmt.Errorf("invalid proxy URL %q: missing scheme or host", rawURL)
 	}
-	return nil
+	switch u.Scheme {
+	case "http", "https", "socks5", "socks5h":
+		return nil
+	default:
+		return fmt.Errorf("invalid proxy URL %q: unsupported scheme %q (want http, https, socks5, or socks5h)", rawURL, u.Scheme)
+	}
 }
 
 // ThemeMenuIndex returns the index of name in ThemeMenu, or 0 (auto) if unknown.

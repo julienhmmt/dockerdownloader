@@ -4,6 +4,7 @@ package bundle
 
 import (
 	"archive/tar"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -78,11 +79,22 @@ type Spec struct {
 	// OutputDir is where the bundle archive is written.
 	OutputDir string
 	// Compression selects the archive codec: "gzip" (default, .tar.gz) or
-	// "zstd" (.tar.zst), which gives a smaller bundle for airgap transfer.
+	// "zstd" (.tar.zst). Image layers are already compressed, so both give
+	// about the same size.
 	Compression string
+	// LoadOnly makes load.sh load the images without pushing them unless
+	// SKIP_PUSH=0 is set. Use it when the images were not retagged for a private
+	// registry, since their destination is then the public registry they came from.
+	LoadOnly bool
 }
 
-// Create writes the bundle archive and returns its path. The archive contains:
+// Create is CreateContext without cancellation.
+func Create(spec Spec) (string, error) {
+	return CreateContext(context.Background(), spec)
+}
+
+// CreateContext writes the bundle archive and returns its path. When ctx is
+// cancelled it stops and removes the unfinished archive. The archive contains:
 //
 //	images/<name>.tar      one tarball per image, retagged
 //	images.txt             source -> dest reference manifest
@@ -90,7 +102,7 @@ type Spec struct {
 //	sbom.spdx.json         SPDX 2.3 document, one package per image
 //	sha256sums.txt         sha256 of every bundled file (sha256sum -c format)
 //	load.sh                script to load and push every image
-func Create(spec Spec) (path string, err error) {
+func CreateContext(ctx context.Context, spec Spec) (path string, err error) {
 	if len(spec.Images) == 0 {
 		return "", fmt.Errorf("no images to bundle")
 	}
@@ -113,7 +125,10 @@ func Create(spec Spec) (path string, err error) {
 			_ = os.Remove(out.Name())
 		}
 	}()
-	compWriter, err := codec(out)
+	// The archive is hashed as it is written, so the sidecar needs no second
+	// read of the whole file.
+	archiveHash := sha256.New()
+	compWriter, err := codec(io.MultiWriter(out, archiveHash))
 	if err != nil {
 		return "", err
 	}
@@ -138,7 +153,7 @@ func Create(spec Spec) (path string, err error) {
 	}
 	for _, image := range spec.Images {
 		name := "images/" + filepath.Base(image.TarPath)
-		sum, err := writeFileFromDisk(tarWriter, image.TarPath, name, fileModTime)
+		sum, err := writeFileFromDisk(ctx, tarWriter, image.TarPath, name, fileModTime)
 		if err != nil {
 			return "", err
 		}
@@ -172,7 +187,7 @@ func Create(spec Spec) (path string, err error) {
 	checksums.add(sum, "sbom.spdx.json")
 	// load.sh must be written and hashed before sha256sums.txt so the sums file
 	// covers the only executable path on the airgapped host.
-	script := []byte(buildLoadScript(spec.Images))
+	script := []byte(buildLoadScript(spec.Images, spec.LoadOnly))
 	if sum, err = writeBytesMode(tarWriter, "load.sh", script, 0o755); err != nil {
 		return "", err
 	}
@@ -191,8 +206,15 @@ func Create(spec Spec) (path string, err error) {
 	if err = compWriter.Close(); err != nil {
 		return "", fmt.Errorf("finalize compression: %w", err)
 	}
+	// CreateTemp uses 0600; a bundle is meant to be handed over to others.
+	if err = out.Chmod(0o644); err != nil {
+		return "", fmt.Errorf("chmod bundle: %w", err)
+	}
 	if err = out.Close(); err != nil {
 		return "", fmt.Errorf("finalize bundle file: %w", err)
+	}
+	if err = ctx.Err(); err != nil {
+		return "", err
 	}
 	if err = os.Rename(out.Name(), outPath); err != nil {
 		return "", fmt.Errorf("publish bundle: %w", err)
@@ -200,7 +222,7 @@ func Create(spec Spec) (path string, err error) {
 	// The sidecar is written after the archive is published. If it fails, the
 	// bundle is removed too so no archive is left reported as a success without
 	// its out-of-band checksum.
-	if err = writeSidecar(outPath); err != nil {
+	if err = writeSidecar(outPath, hex.EncodeToString(archiveHash.Sum(nil))); err != nil {
 		_ = os.Remove(SidecarPath(outPath))
 		_ = os.Remove(outPath)
 		return "", fmt.Errorf("write sha256 sidecar: %w", err)
@@ -226,17 +248,31 @@ func (s *sums) String() string {
 // tarball into a container engine and pushes it to its retagged reference. The
 // engine defaults to docker and can be overridden with the ENGINE environment
 // variable (e.g. ENGINE=podman ./load.sh). Set DRY_RUN=1 to print the load and
-// push commands without executing them. The script is idempotent: each run
-// loads the bundled image before pushing, replacing any stale local tag.
-func buildLoadScript(images []ImageEntry) string {
+// push commands without executing them, or SKIP_PUSH=1 to load without pushing
+// (the default when loadOnly is set). The script is idempotent: each run loads
+// the bundled image before pushing, replacing any stale local tag. A failed load
+// or push does not stop the others; the script reports them and exits 1.
+func buildLoadScript(images []ImageEntry, loadOnly bool) string {
+	skipPush := ""
+	if loadOnly {
+		skipPush = "1"
+	}
 	var b strings.Builder
 	b.WriteString("#!/bin/sh\n")
 	b.WriteString("# Auto-generated by dockerdownloader.\n")
 	b.WriteString("# Loads every bundled image and pushes it to the target registry.\n")
 	b.WriteString("# Requires docker, or set ENGINE=podman. Set DRY_RUN=1 to preview.\n")
+	if loadOnly {
+		b.WriteString("# No registry prefix was configured, so images are only loaded.\n")
+		b.WriteString("# Set SKIP_PUSH=0 to push them to the registry named in their tag.\n")
+	} else {
+		b.WriteString("# Set SKIP_PUSH=1 to load the images without pushing them.\n")
+	}
 	b.WriteString("set -eu\n\n")
 	b.WriteString(`ENGINE="${ENGINE:-docker}"` + "\n")
 	b.WriteString(`DRY_RUN="${DRY_RUN:-}"` + "\n")
+	fmt.Fprintf(&b, "SKIP_PUSH=\"${SKIP_PUSH:-%s}\"\n", skipPush)
+	b.WriteString("[ \"$SKIP_PUSH\" != 0 ] || SKIP_PUSH=\n")
 	b.WriteString(`DIR="$(cd "$(dirname "$0")" && pwd)"` + "\n\n")
 	// run executes a command, or just prints it under DRY_RUN.
 	b.WriteString("run() {\n")
@@ -260,11 +296,17 @@ func buildLoadScript(images []ImageEntry) string {
 	b.WriteString(`  echo ">> no sha256sum/shasum found; refuse to load without integrity check" >&2` + "\n")
 	b.WriteString("  exit 1\n")
 	b.WriteString("fi\n\n")
+	b.WriteString("FAILED=0\n")
 	b.WriteString("load_and_push() {\n")
 	b.WriteString(`  echo ">> loading $1"` + "\n")
-	b.WriteString(`  run "$ENGINE" load -i "$DIR/$1"` + "\n")
+	b.WriteString(`  if ! run "$ENGINE" load -i "$DIR/$1"; then` + "\n")
+	b.WriteString(`    echo "!! load failed: $2" >&2; FAILED=$((FAILED + 1)); return 0` + "\n")
+	b.WriteString("  fi\n")
+	b.WriteString(`  if [ -n "$SKIP_PUSH" ]; then return 0; fi` + "\n")
 	b.WriteString(`  echo ">> pushing $2"` + "\n")
-	b.WriteString(`  run "$ENGINE" push "$2"` + "\n")
+	b.WriteString(`  if ! run "$ENGINE" push "$2"; then` + "\n")
+	b.WriteString(`    echo "!! push failed: $2" >&2; FAILED=$((FAILED + 1))` + "\n")
+	b.WriteString("  fi\n")
 	b.WriteString("}\n\n")
 	for _, image := range images {
 		name := "images/" + filepath.Base(image.TarPath)
@@ -273,7 +315,15 @@ func buildLoadScript(images []ImageEntry) string {
 		}
 		fmt.Fprintf(&b, "load_and_push %s %s\n", shellQuote(name), shellQuote(image.DestRef))
 	}
-	fmt.Fprintf(&b, "\necho \"done: loaded and pushed %d image(s)\"\n", len(images))
+	b.WriteString("\nif [ \"$FAILED\" -gt 0 ]; then\n")
+	fmt.Fprintf(&b, "  echo \"!! $FAILED of %d image(s) failed; fix the cause and run load.sh again\" >&2\n", len(images))
+	b.WriteString("  exit 1\n")
+	b.WriteString("fi\n")
+	b.WriteString("if [ -n \"$SKIP_PUSH\" ]; then\n")
+	fmt.Fprintf(&b, "  echo \"done: loaded %d image(s), nothing pushed\"\n", len(images))
+	b.WriteString("else\n")
+	fmt.Fprintf(&b, "  echo \"done: loaded and pushed %d image(s)\"\n", len(images))
+	b.WriteString("fi\n")
 	return b.String()
 }
 
@@ -283,10 +333,24 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// ctxReader stops reading once ctx is cancelled, so a multi-GB copy can be
+// interrupted.
+type ctxReader struct {
+	ctx context.Context
+	r   io.Reader
+}
+
+func (c ctxReader) Read(p []byte) (int, error) {
+	if err := c.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return c.r.Read(p)
+}
+
 // writeFileFromDisk copies the file at srcPath into the archive under name and
 // returns the hex-encoded sha256 of its contents. A non-zero modTime overrides
 // the file's own mtime, so a reproducible build stamps every entry identically.
-func writeFileFromDisk(tarWriter *tar.Writer, srcPath, name string, modTime time.Time) (string, error) {
+func writeFileFromDisk(ctx context.Context, tarWriter *tar.Writer, srcPath, name string, modTime time.Time) (string, error) {
 	file, err := os.Open(srcPath)
 	if err != nil {
 		return "", err
@@ -311,7 +375,7 @@ func writeFileFromDisk(tarWriter *tar.Writer, srcPath, name string, modTime time
 		return "", err
 	}
 	hasher := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(tarWriter, hasher), file); err != nil {
+	if _, err := io.Copy(io.MultiWriter(tarWriter, hasher), ctxReader{ctx, file}); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(hasher.Sum(nil)), nil

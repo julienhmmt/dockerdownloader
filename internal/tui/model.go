@@ -81,12 +81,19 @@ type model struct {
 	// passRefs are the refs of the current (or last) download pass, so a
 	// cancelled pass can hand them back as failures instead of dropping them.
 	passRefs []string
+	// runRefs are the refs selected when the run started. Entries are kept in
+	// this order whatever the number of retries.
+	runRefs []string
 	// download is the last pass started. A cancelled pass keeps writing until
 	// its Download returns, so a new pass, or removing the work dir, must wait
 	// for it. nil means no pass was ever started.
-	download    *downloadPass
+	download *workPass
+	// bundling is the last bundle build started; quitting waits for it so the
+	// unfinished archive is removed.
+	bundling    *workPass
 	downCurrent int
 	downTotal   int
+	downFailed  int
 	// imageProgress tracks byte-level progress per in-flight image ref,
 	// so the download screen can show all concurrent pulls advancing
 	// rather than flapping between refs.
@@ -128,13 +135,16 @@ func (m model) downloadStopping() bool {
 }
 
 // shutdown runs once the program has exited: it cancels in-flight work, waits
-// for the download workers to stop writing, then removes a temporary work dir.
+// for the download workers and the bundle build to stop writing, then removes a temporary work dir.
 // Doing this after Run returns (rather than as a tea.Cmd racing tea.Quit)
 // guarantees the cleanup completes before the process exits.
 func (m model) shutdown() {
 	m.cancel()
 	if m.download != nil {
 		m.download.wait()
+	}
+	if m.bundling != nil {
+		m.bundling.wait()
 	}
 	removeTempWorkDir(m.session)
 }

@@ -9,8 +9,8 @@ import (
 type progressMsg struct {
 	current int
 	total   int
+	failed  int // images failed so far in this pass
 	ref     string
-	err     error
 }
 
 // byteProgressMsg reports byte-level progress for the image currently pulling.

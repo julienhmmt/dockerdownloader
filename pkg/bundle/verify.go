@@ -148,6 +148,12 @@ func Verify(path string) error {
 			digests[name] = hex.EncodeToString(h.Sum(nil))
 		}
 	}
+	// The tar reader stops at the end-of-archive marker. Read the stream to its
+	// end so the decompressor checks its trailer: a file truncated after that
+	// marker is not intact, and tar refuses to extract it cleanly.
+	if _, err := io.Copy(io.Discard, stream); err != nil {
+		return fmt.Errorf("read archive to the end: %w", err)
+	}
 	if sumsBytes == nil {
 		return errors.New("bundle missing sha256sums.txt")
 	}

@@ -2,35 +2,33 @@ package tui
 
 import "charm.land/lipgloss/v2"
 
-// reviewChrome is the approximate number of terminal rows consumed by the
-// review frame (title, subtitle, meta, help, border padding) that are not
-// available for image rows.
-const reviewChrome = 12
+// chromeRows returns the number of terminal rows a screen uses around its list,
+// by rendering it with a one-row list. Measuring rather than guessing keeps the
+// frame inside the terminal when the help, status, or error text wraps.
+func (m model) chromeRows(render func(m model, rows string) string) int {
+	m.height = 0 // skip the vertical centering, which pads to the full height
+	return lipgloss.Height(render(m, "x")) - 1
+}
 
-// listViewport returns the first visible index and number of rows that fit in
+// listViewport returns the first visible index and number of items that fit in
 // a framed list body for the current terminal height, clamped to n items.
-func (m model) listViewport(n, offset int) (start, visible int) {
-	visible = m.height - reviewChrome
-	if visible < 5 {
-		visible = 5
-	}
-	if m.width == 0 || m.height == 0 {
-		visible = 20 // tests / pre-WindowSizeMsg
-	}
+// chrome is the row count around the list and perItem the rows of one item. Two
+// rows are kept for the "more" markers when the list does not fit.
+func (m model) listViewport(n, offset, chrome, perItem int) (start, visible int) {
 	if n == 0 {
 		return 0, 0
 	}
-	if visible > n {
-		visible = n
+	if m.width == 0 || m.height == 0 {
+		visible = 20 // tests / pre-WindowSizeMsg
+	} else {
+		space := m.height - chrome
+		if n*perItem > space {
+			space -= 2
+		}
+		visible = max(1, space/perItem)
 	}
-	start = offset
-	if start < 0 {
-		start = 0
-	}
-	if start > n-visible {
-		start = n - visible
-	}
-	return start, visible
+	visible = min(visible, n)
+	return min(max(offset, 0), n-visible), visible
 }
 
 // clampListCursor keeps cursor inside [0,n) and scrolls offset so the cursor
@@ -52,7 +50,7 @@ func clampListCursor(n, cursor, offset, visible int) (int, int) {
 // reviewViewport returns the first visible index and number of image rows that
 // fit in the review body for the current terminal height.
 func (m model) reviewViewport() (start, visible int) {
-	return m.listViewport(len(m.reviewImages), m.reviewOffset)
+	return m.listViewport(len(m.reviewImages), m.reviewOffset, m.chromeRows(model.reviewScreen), 1)
 }
 
 // ensureReviewCursorVisible scrolls reviewOffset so reviewCursor stays inside
@@ -65,13 +63,14 @@ func (m *model) ensureReviewCursorVisible() {
 // cacheViewport returns the first visible index and number of cache rows that
 // fit in the purge body for the current terminal height.
 func (m model) cacheViewport() (start, visible int) {
-	return m.listViewport(len(m.cacheEntries), m.cacheOffset)
+	return m.listViewport(len(m.cacheEntries), m.cacheOffset, m.chromeRows(model.purgeScreen), 1)
 }
 
-// failViewport returns the first visible index and number of failure rows that
+// failViewport returns the first visible index and number of failures (two rows
+// each: the reference and its error) that
 // fit in the download-review body for the current terminal height.
 func (m model) failViewport() (start, visible int) {
-	return m.listViewport(len(m.failures), m.failOffset)
+	return m.listViewport(len(m.failures), m.failOffset, m.chromeRows(model.failureScreen), 2)
 }
 
 // ensureFailCursorVisible scrolls failOffset so failCursor stays inside the
@@ -89,14 +88,14 @@ func (m *model) ensureCacheCursorVisible() {
 }
 
 // reviewFrameInnerWidth returns the content width inside the review frame
-// (panel width minus horizontal padding).
+// (panel width minus border and horizontal padding).
 func (m model) reviewFrameInnerWidth() int {
 	inner := maxFrameWidth
 	if m.width > 0 {
 		inner = max(0, min(maxFrameWidth, m.width-4))
 	}
-	// frame style pads 1,2 → horizontal padding of 4.
-	return max(10, inner-4)
+	// The frame width covers its border (2) and its horizontal padding (4).
+	return max(10, inner-6)
 }
 
 // reviewRowWidth is the full width of a review checklist row (for full-line hover).

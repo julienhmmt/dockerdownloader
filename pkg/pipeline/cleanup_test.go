@@ -1,6 +1,7 @@
 package pipeline
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -55,7 +56,7 @@ func TestBundle_PreservesResumeTarballs(t *testing.T) {
 	cfg.OutputDir = out
 	pl := New(cfg, log.Discard())
 
-	_, err := pl.Bundle([]bundle.ImageEntry{{
+	_, err := pl.Bundle(context.Background(), []bundle.ImageEntry{{
 		TarPath: cached, SourceRef: "nginx:1.27", DestRef: "rgy.local/docker.io/library/nginx:1.27",
 	}})
 	require.NoError(t, err)

@@ -3,10 +3,12 @@ package tui
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
 
+	"github.com/julienhmmt/dockerdownloader/pkg/bundle"
 	"github.com/julienhmmt/dockerdownloader/pkg/config"
 	"github.com/julienhmmt/dockerdownloader/pkg/imagelist"
 	"github.com/julienhmmt/dockerdownloader/pkg/pipeline"
@@ -37,6 +39,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.downCurrent, m.downTotal = max(m.downCurrent, typed.current), typed.total
+		m.downFailed = max(m.downFailed, typed.failed)
 		delete(m.imageProgress, typed.ref)
 		return m, waitForActivity(m.activity)
 	case byteProgressMsg:
@@ -50,13 +53,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.state != stateDownloading {
 			return m, nil
 		}
-		m.entries = append(m.entries, typed.entries...)
+		m.entries = sortEntries(append(m.entries, typed.entries...), m.runRefs)
 		m.failures = typed.failures
 		m.errStep = ""
 		if len(typed.failures) == 0 {
-			m.state = stateBundling
-			m.errStep = "bundle"
-			return m, tea.Batch(m.spinner.Tick, bundleCmd(m.pipeline, m.entries, false))
+			return m.startBundle()
 		}
 		m.state = stateDownloadReview
 		m.failCursor, m.failOffset = 0, 0
@@ -173,7 +174,7 @@ func (m model) handleThemeMenuKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 }
 
 // handleBusyKey cancels long-running ops without quitting the process.
-// Bundle has no context, so Esc is a no-op during bundling; ctrl+c still quits.
+// Esc is a no-op during bundling: ctrl+c quits and removes the unfinished archive.
 func (m model) handleBusyKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if msg.String() != "esc" {
 		return m.updateComponents(msg)
@@ -189,7 +190,8 @@ func (m model) handleBusyKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.imageProgress = map[string]imageProgress{}
 		m.errStep = ""
 		// The cancelled pass's results are dropped, so hand its refs back as
-		// failures: otherwise they vanish and 'c' bundles without them.
+		// failures: otherwise they vanish and 'c' bundles without them. Images
+		// it finished stay on disk and the next pass reuses them.
 		m.failures = cancelledFailures(m.passRefs)
 		m.failCursor, m.failOffset = 0, 0
 		if len(m.entries) > 0 {
@@ -199,7 +201,6 @@ func (m model) handleBusyKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case stateBundling:
-		// Bundle ignores ctx; cancelling mid-write risks a partial archive.
 		return m, nil
 	}
 	return m, nil
@@ -288,7 +289,8 @@ func (m model) handleReviewKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		m.session = session
 		m.entries = nil
-		return m.startDownloadPass(selectedRefs(m.reviewImages))
+		m.runRefs = selectedRefs(m.reviewImages)
+		return m.startDownloadPass(m.runRefs)
 	}
 	m.ensureReviewCursorVisible()
 	return m, nil
@@ -301,13 +303,32 @@ const stillStoppingStatus = "Still stopping the cancelled download, try again in
 // startDownloadPass switches to the downloading screen and pulls refs.
 func (m model) startDownloadPass(refs []string) (tea.Model, tea.Cmd) {
 	m.passRefs = refs
-	m.download = newDownloadPass()
+	m.download = newWorkPass()
 	m.failures = nil
 	m.failCursor, m.failOffset = 0, 0
 	m.imageProgress = map[string]imageProgress{}
 	m.state = stateDownloading
-	m.downCurrent, m.downTotal = 0, len(refs)
+	m.downCurrent, m.downTotal, m.downFailed = 0, len(refs), 0
 	return m, tea.Batch(m.spinner.Tick, downloadCmd(m.ctx, m.pipeline, m.session, refs, m.activity, m.download))
+}
+
+// startBundle switches to the bundling screen and builds the archive from the
+// downloaded entries; it is named partial when some images failed.
+func (m model) startBundle() (tea.Model, tea.Cmd) {
+	m.bundling = newWorkPass()
+	m.state = stateBundling
+	m.errStep = stepBundle
+	return m, tea.Batch(m.spinner.Tick, bundleCmd(m.ctx, m.pipeline, m.entries, len(m.failures) > 0, m.bundling))
+}
+
+// stepBundle labels a failed bundle build on the error screen.
+const stepBundle = "bundle"
+
+// canRetryBundle reports whether the error screen can build the bundle again:
+// the images are still on disk, so the user can fix the cause (a full disk, for
+// example) without downloading them again.
+func (m model) canRetryBundle() bool {
+	return m.state == stateError && m.errStep == stepBundle && len(m.entries) > 0
 }
 
 // startSession returns the run's work directory, creating it on the first
@@ -360,9 +381,7 @@ func (m model) handleDownloadReviewKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd)
 		if len(m.entries) == 0 {
 			return m, nil
 		}
-		m.state = stateBundling
-		m.errStep = "bundle"
-		return m, tea.Batch(m.spinner.Tick, bundleCmd(m.pipeline, m.entries, len(m.failures) > 0))
+		return m.startBundle()
 	case "q", "esc":
 		m.cancel()
 		return m, tea.Quit
@@ -560,6 +579,10 @@ func (m model) handleAddImageKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // handleEndKey processes the terminal done/error screens.
 func (m model) handleEndKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
+	case "r":
+		if m.canRetryBundle() {
+			return m.startBundle()
+		}
 	case "q", "esc", "enter":
 		m.cancel()
 		return m, tea.Quit
@@ -576,6 +599,23 @@ func selectedRefs(imgs []imagelist.Image) []string {
 		}
 	}
 	return refs
+}
+
+// sortEntries orders entries like refs, so images recovered by a retry keep
+// their place in the list. Entries missing from refs go last.
+func sortEntries(entries []bundle.ImageEntry, refs []string) []bundle.ImageEntry {
+	rank := make(map[string]int, len(refs))
+	for i, ref := range refs {
+		rank[ref] = i
+	}
+	position := func(e bundle.ImageEntry) int {
+		if i, ok := rank[e.SourceRef]; ok {
+			return i
+		}
+		return len(refs)
+	}
+	slices.SortStableFunc(entries, func(a, b bundle.ImageEntry) int { return position(a) - position(b) })
+	return entries
 }
 
 // failureRefs returns the references of the given failures.
