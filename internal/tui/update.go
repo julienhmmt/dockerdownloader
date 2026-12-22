@@ -19,7 +19,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch typed := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = typed.Width, typed.Height
-		m.progress.SetWidth(max(0, min(typed.Width-4, 60)))
+		m.addInput.SetWidth(addInputWidth(m.reviewFrameInnerWidth()))
 		return m, nil
 	case tea.BackgroundColorMsg:
 		// Always record host darkness; only auto applies it immediately.
@@ -87,12 +87,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 // updateComponents forwards a message to the focused sub-component and keeps
-// the spinner animating.
+// the spinner animating while a download or a bundle build is running.
 func (m model) updateComponents(msg tea.Msg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
 	cmds := make([]tea.Cmd, 0, 2)
-	m.spinner, cmd = m.spinner.Update(msg)
-	cmds = append(cmds, cmd)
+	if m.state == stateDownloading || m.state == stateBundling {
+		m.spinner, cmd = m.spinner.Update(msg)
+		cmds = append(cmds, cmd)
+	}
 	if m.state == stateAddImage {
 		m.addInput, cmd = m.addInput.Update(msg)
 		cmds = append(cmds, cmd)
@@ -382,7 +384,17 @@ func (m model) handleDownloadReviewKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd)
 			return m, nil
 		}
 		return m.startBundle()
-	case "q", "esc":
+	case "esc":
+		// Back to the list, like esc everywhere else. The downloaded images stay
+		// in the work dir and the next run reuses them.
+		m.clearStatus()
+		if n := len(m.entries); n > 0 {
+			m.setInfo(fmt.Sprintf("%d downloaded image(s) kept until you quit; the next download reuses them.", n))
+		}
+		m.state = stateReview
+		m.ensureReviewCursorVisible()
+		return m, nil
+	case "q":
 		m.cancel()
 		return m, tea.Quit
 	}
@@ -396,7 +408,7 @@ func (m model) handleDownloadReviewKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd)
 func (m *model) openPurge() {
 	m.clearStatus()
 	if m.pipeline.CacheDir() == "" {
-		m.setStatus("No work_dir configured: temporary work dirs are removed on exit, so there is nothing to purge.")
+		m.setInfo("No work_dir configured: temporary work dirs are removed on exit, so there is nothing to purge.")
 		return
 	}
 	entries, err := m.pipeline.ListCache()
@@ -408,14 +420,14 @@ func (m *model) openPurge() {
 	m.cacheSelected = map[string]bool{}
 	m.cacheCursor, m.cacheOffset = 0, 0
 	if len(entries) == 0 {
-		m.setStatus("No cached images in " + m.pipeline.CacheDir() + ".")
+		m.setInfo("No cached images in " + m.pipeline.CacheDir() + ".")
 		return
 	}
 	m.state = statePurge
 }
 
 // handlePurgeKey processes the cached-image purge list: space toggles an entry,
-// a toggles all, enter asks for confirmation, esc returns to the review screen.
+// A (or a) toggles all, enter asks for confirmation, esc returns to the review screen.
 func (m model) handlePurgeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "esc", "q":
@@ -448,7 +460,7 @@ func (m model) handlePurgeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			path := m.cacheEntries[m.cacheCursor].TarPath
 			m.cacheSelected[path] = !m.cacheSelected[path]
 		}
-	case "a":
+	case "A", "a":
 		selectAll := m.countCacheSelected() != len(m.cacheEntries)
 		for _, entry := range m.cacheEntries {
 			m.cacheSelected[entry.TarPath] = selectAll
@@ -496,7 +508,7 @@ func (m model) performPurge() model {
 	case listErr != nil:
 		m.setStatus(fmt.Sprintf("Purged %d image(s), freed %s; cannot reload cache: %v", removed, humanBytes(freed), listErr))
 	default:
-		m.setStatus(fmt.Sprintf("Purged %d image(s), freed %s.", removed, humanBytes(freed)))
+		m.setInfo(fmt.Sprintf("Purged %d image(s), freed %s.", removed, humanBytes(freed)))
 	}
 	if len(entries) == 0 {
 		m.state = stateReview

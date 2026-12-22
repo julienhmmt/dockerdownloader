@@ -132,10 +132,18 @@ func (m model) viewReview() string {
 func (m model) reviewScreen(rows string) string {
 	title := fmt.Sprintf("Images · %s", m.cfg.BundleName)
 	subtitle := fmt.Sprintf("%d selected of %d", m.countSelected(), len(m.reviewImages))
-	meta := m.styles.muted.Render(fmt.Sprintf("prefix %s · platform %s · out %s",
-		m.cfg.RegistryPrefix, m.cfg.Platform, m.cfg.OutputDir))
-	body := lipgloss.JoinVertical(lipgloss.Left, rows, "", meta)
+	meta := fmt.Sprintf("platform %s · out %s", m.cfg.Platform, m.cfg.OutputDir)
+	if m.cfg.RegistryPrefix != "" {
+		meta = fmt.Sprintf("prefix %s · %s", m.cfg.RegistryPrefix, meta)
+	}
+	body := rows
+	if !m.compact() {
+		body = lipgloss.JoinVertical(lipgloss.Left, rows, "", m.styles.muted.Render(meta))
+	}
 	help := "space toggle · A all · a add · d delete · j/k move · pgup/pgdn page · g/G jump · p purge · enter download · ctrl+t themes · esc quit"
+	if m.compact() {
+		help = "space toggle · a add · enter download · esc quit"
+	}
 	if len(m.reviewImages) == 0 {
 		help = "a add · p purge · ctrl+t themes · esc quit"
 	}
@@ -151,40 +159,62 @@ func (m model) viewAddImage() string {
 // for completed images, plus a per-image mini bar for each in-flight pull
 // so the user can see all concurrent downloads advancing.
 func (m model) viewDownloading() string {
-	percent := 0.0
-	if m.downTotal > 0 {
-		percent = float64(m.downCurrent) / float64(m.downTotal)
-	}
-
-	lines := []string{
-		fmt.Sprintf("%s  %s", m.progress.ViewAs(percent), m.styles.primary.Render(fmt.Sprintf("%d/%d", m.downCurrent, m.downTotal))),
-		"",
-	}
-
-	// Render up to a screenful of in-flight images, each with a mini bar.
 	// Sort refs for stable display (map iteration order is random).
 	refs := make([]string, 0, len(m.imageProgress))
 	for ref := range m.imageProgress {
 		refs = append(refs, ref)
 	}
 	sort.Strings(refs)
-	for _, ref := range refs {
-		p := m.imageProgress[ref]
-		bar, label := m.miniBar(p.written, p.total, 20), m.byteLabel(p.written, p.total)
-		refWidth := max(8, m.reviewFrameInnerWidth()-lipgloss.Width(bar)-lipgloss.Width(label)-2)
-		lines = append(lines, fmt.Sprintf("%s %s %s", bar, truncateMiddle(ref, refWidth), label))
-	}
 	if len(refs) == 0 {
-		lines = append(lines, m.styles.muted.Render(fmt.Sprintf("%s waiting for first bytes…", m.spinner.View())))
+		return m.downloadingScreen(fmt.Sprintf("%s %s", m.spinner.View(), m.styles.muted.Render("waiting for first bytes…")))
 	}
 
+	_, visible := m.listViewport(len(refs), 0, m.chromeRows(model.downloadingScreen), 1)
+	lines := make([]string, 0, visible+1)
+	for _, ref := range refs[:visible] {
+		lines = append(lines, m.downloadRow(ref, m.imageProgress[ref]))
+	}
+	if hidden := len(refs) - visible; hidden > 0 {
+		lines = append(lines, m.styles.faint.Render(fmt.Sprintf("↓ %d more", hidden)))
+	}
+	return m.downloadingScreen(strings.Join(lines, "\n"))
+}
+
+// downloadRow renders one in-flight image on a single line, shrinking then
+// dropping its bar when the panel is narrow.
+func (m model) downloadRow(ref string, p imageProgress) string {
+	inner := m.reviewFrameInnerWidth()
+	label := m.byteLabel(p.written, p.total)
+	bar := ""
+	switch {
+	case inner >= 66:
+		bar = m.miniBar(p.written, p.total, 20) + " "
+	case inner >= 44:
+		bar = m.miniBar(p.written, p.total, 10) + " "
+	}
+	refWidth := max(8, inner-lipgloss.Width(bar)-lipgloss.Width(label)-1)
+	return bar + m.styles.primary.Render(truncateMiddle(ref, refWidth)) + " " + label
+}
+
+// downloadingScreen frames the in-flight rows with the overall progress.
+func (m model) downloadingScreen(rows string) string {
+	percent := 0.0
+	if m.downTotal > 0 {
+		percent = float64(m.downCurrent) / float64(m.downTotal)
+	}
+	count := fmt.Sprintf("  %d/%d · %.0f%%", m.downCurrent, m.downTotal, percent*100)
+	m.progress.SetWidth(max(1, min(60, m.reviewFrameInnerWidth()-lipgloss.Width(count))))
+
+	lines := []string{
+		m.progress.ViewAs(percent) + m.styles.primary.Render(count),
+		"",
+		rows,
+	}
 	if m.downFailed > 0 {
 		lines = append(lines, "", m.styles.errorMsg.Render(
 			fmt.Sprintf("%d failed so far", m.downFailed)))
 	}
-
-	body := lipgloss.JoinVertical(lipgloss.Left, lines...)
-	return m.screen("Downloading images", "", body, "esc cancel · ctrl+c quit")
+	return m.screen("Downloading images", "", lipgloss.JoinVertical(lipgloss.Left, lines...), "esc cancel · ctrl+c quit")
 }
 
 // miniBar renders a width-cell ASCII progress bar for (written/total).
@@ -226,14 +256,12 @@ func (m model) byteLabel(written, total int64) string {
 func (m model) viewBundling() string {
 	body := lipgloss.JoinVertical(lipgloss.Left,
 		fmt.Sprintf("%s %s", m.spinner.View(), m.styles.primary.Render("Assembling bundle…")),
-		"",
-		m.renderHelp("ctrl+c quit"),
 	)
-	return m.frame(body)
+	return m.frame(body, m.renderHelp("ctrl+c quit"))
 }
 
 // viewDownloadReview lists the images that failed to download and the reasons,
-// letting the user retry, continue, or abort. Only a window of rows is drawn so
+// letting the user retry, continue, or go back to the list. Only a window of rows is drawn so
 // a run with many failures stays navigable on a short terminal.
 func (m model) viewDownloadReview() string {
 	start, visible := m.failViewport()
@@ -276,16 +304,16 @@ func (m model) viewDownloadReview() string {
 // selected failure's error is too long for its row, it is shown in full below.
 func (m model) failureScreen(rows string) string {
 	detail := ""
-	if m.failCursor >= 0 && m.failCursor < len(m.failures) {
+	if !m.compact() && m.failCursor >= 0 && m.failCursor < len(m.failures) {
 		full := errLine(m.failures[m.failCursor].Err)
 		if width := m.reviewFrameInnerWidth(); lipgloss.Width(full) > width-4 {
 			detail = "\n" + m.styles.muted.Width(width).Render(full)
 		}
 	}
 	ok := m.styles.muted.Render(fmt.Sprintf("%d downloaded successfully", len(m.entries)))
-	footer := "j/k move · r retry failed · q abort"
+	footer := "j/k move · r retry failed · esc back · q quit"
 	if len(m.entries) > 0 {
-		footer = fmt.Sprintf("j/k move · r retry failed · c continue with %d · q abort", len(m.entries))
+		footer = fmt.Sprintf("j/k move · r retry failed · c continue with %d · esc back · q quit", len(m.entries))
 	}
 
 	parts := []string{
@@ -298,10 +326,9 @@ func (m model) failureScreen(rows string) string {
 	}
 	parts = append(parts, "", ok)
 	if m.status != "" {
-		parts = append(parts, "", m.styles.errorMsg.Render(m.status))
+		parts = append(parts, "", m.renderStatus())
 	}
-	parts = append(parts, "", m.renderHelp(footer))
-	return m.frame(lipgloss.JoinVertical(lipgloss.Left, parts...))
+	return m.frame(lipgloss.JoinVertical(lipgloss.Left, parts...), m.renderHelp(footer))
 }
 
 // humanBytes formats a byte count with a binary unit suffix, e.g. 1536 -> "1.5 KiB".
@@ -343,16 +370,32 @@ func (m model) viewDone() string {
 	default:
 		lines = append(lines, m.styles.muted.Render(fmt.Sprintf("%d images", len(m.entries))))
 	}
-	extract := bundleExtractCmd(m.bundlePath)
 	lines = append(lines,
 		"",
-		m.styles.muted.Render("Next:"),
-		m.styles.muted.Render(fmt.Sprintf("  dockerdownloader verify %s", shellArg(m.bundlePath))),
-		m.styles.muted.Render(fmt.Sprintf("  %s && ./load.sh", extract)),
-		"",
-		m.renderHelp("ctrl+t themes · q quit"),
+		m.styles.muted.Render("Next (printed again when you quit, ready to copy):"),
 	)
-	return m.frame(lipgloss.JoinVertical(lipgloss.Left, lines...))
+	for _, cmd := range nextCommands(m.bundlePath) {
+		lines = append(lines, m.styles.muted.Render("  "+cmd))
+	}
+	return m.frame(lipgloss.JoinVertical(lipgloss.Left, lines...), m.renderHelp("ctrl+t themes · q quit"))
+}
+
+// nextCommands returns the commands to run on a finished bundle.
+func nextCommands(path string) []string {
+	return []string{
+		"dockerdownloader verify " + shellArg(path),
+		bundleExtractCmd(path) + " && ./load.sh",
+	}
+}
+
+// exitSummary is printed once the alt screen is gone: it leaves the bundle path
+// and the next commands in the terminal, unwrapped so they can be copied. It is
+// empty when the run produced no bundle.
+func (m model) exitSummary() string {
+	if m.state != stateDone && (m.state != stateThemeMenu || m.themeMenuReturn != stateDone) {
+		return ""
+	}
+	return fmt.Sprintf("Bundle created: %s\n\nNext:\n  %s\n", m.bundlePath, strings.Join(nextCommands(m.bundlePath), "\n  "))
 }
 
 // bundleExtractCmd returns a tar extract command matching the bundle codec
@@ -441,10 +484,14 @@ func (m model) viewPurge() string {
 func (m model) purgeScreen(rows string) string {
 	title := "Cached images"
 	subtitle := fmt.Sprintf("%d selected of %d · %s", m.countCacheSelected(), len(m.cacheEntries), m.pipeline.CacheDir())
+	if m.compact() {
+		subtitle = fmt.Sprintf("%d selected of %d", m.countCacheSelected(), len(m.cacheEntries))
+		return m.screen(title, subtitle, rows, "space toggle · A all · enter purge · esc back")
+	}
 	body := lipgloss.JoinVertical(lipgloss.Left, rows, "",
 		m.styles.muted.Render("Deleting a cached image frees disk; it is re-pulled on the next run."))
 	return m.screen(title, subtitle, body,
-		"space toggle · a all · j/k move · pgup/pgdn page · g/G jump · enter purge · ctrl+t themes · esc back")
+		"space toggle · A all · j/k move · pgup/pgdn page · g/G jump · enter purge · ctrl+t themes · esc back")
 }
 
 // viewPurgeConfirm asks the user to confirm deleting the selected cache
@@ -472,7 +519,11 @@ func (m model) purgeConfirmScreen(rows string) string {
 		"",
 		rows,
 	)
-	return m.screen("Confirm purge", m.pipeline.CacheDir(), body, "y confirm · n cancel")
+	subtitle := m.pipeline.CacheDir()
+	if m.compact() {
+		subtitle = ""
+	}
+	return m.screen("Confirm purge", subtitle, body, "y confirm · n cancel")
 }
 
 // shortDigest trims the "sha256:" prefix and shortens a digest for display.
@@ -501,8 +552,7 @@ func (m model) viewError() string {
 	if m.canRetryBundle() {
 		help = "r retry bundle · " + help
 	}
-	lines = append(lines, "", m.renderHelp(help))
-	return m.frame(lipgloss.JoinVertical(lipgloss.Left, lines...))
+	return m.frame(lipgloss.JoinVertical(lipgloss.Left, lines...), m.renderHelp(help))
 }
 
 // viewThemeMenu renders the theme picker. Moving the cursor live-previews the
@@ -526,6 +576,9 @@ func (m model) viewThemeMenu() string {
 		if i < len(config.ThemeMenu)-1 {
 			rows.WriteString("\n")
 		}
+	}
+	if m.compact() {
+		return m.screen("Theme", "", rows.String(), "j/k move · enter apply · esc cancel")
 	}
 	preview := m.styles.muted.Render("preview: " + config.NormalizeTheme(m.cfg.Theme))
 	body := lipgloss.JoinVertical(lipgloss.Left,

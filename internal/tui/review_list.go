@@ -6,7 +6,7 @@ import "charm.land/lipgloss/v2"
 // by rendering it with a one-row list. Measuring rather than guessing keeps the
 // frame inside the terminal when the help, status, or error text wraps.
 func (m model) chromeRows(render func(m model, rows string) string) int {
-	m.height = 0 // skip the vertical centering, which pads to the full height
+	m.measuring = true // no vertical centering or cropping
 	return lipgloss.Height(render(m, "x")) - 1
 }
 
