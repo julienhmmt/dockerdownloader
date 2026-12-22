@@ -47,14 +47,14 @@ func busyModel(theme string, width, height int) model {
 
 var allStates = []state{
 	stateReview, stateAddImage, stateDownloading, stateDownloadReview, stateBundling,
-	stateDone, stateError, stateThemeMenu, statePurge, statePurgeConfirm,
+	stateDone, stateError, stateThemeMenu, statePurge, statePurgeConfirm, stateHelp,
 }
 
 func TestEveryScreenFitsAndKeepsItsKeys(t *testing.T) {
 	lastKey := map[state]string{
 		stateReview: "quit", stateAddImage: "cancel", stateDownloading: "quit", stateDownloadReview: "quit",
 		stateBundling: "quit", stateDone: "quit", stateError: "quit", stateThemeMenu: "cancel",
-		statePurge: "back", statePurgeConfirm: "cancel",
+		statePurge: "back", statePurgeConfirm: "cancel", stateHelp: "close",
 	}
 	for _, size := range [][2]int{{40, 15}, {80, 12}, {60, 20}, {80, 24}, {40, 24}, {120, 40}} {
 		for _, s := range allStates {
@@ -135,7 +135,7 @@ func TestDownloadReview_EscGoesBackAndKeepsImages(t *testing.T) {
 	assert.Equal(t, stateReview, back.state)
 	assert.Equal(t, m.session, back.session, "the work dir is reused by the next run")
 	assert.True(t, back.statusInfo)
-	assert.Contains(t, back.status, "1 downloaded image(s) kept")
+	assert.Contains(t, back.status, "1 image already downloaded")
 }
 
 func TestStatus_OnlyProblemsUseTheErrorColor(t *testing.T) {

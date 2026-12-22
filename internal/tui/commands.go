@@ -2,9 +2,11 @@ package tui
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -21,10 +23,26 @@ type workPass struct {
 	ran   bool
 	// done is closed once the step has returned.
 	done chan struct{}
+	// started is when the step was launched; written and total count the bytes a
+	// bundle build has archived. The screen reads them each time it is drawn.
+	started        time.Time
+	written, total atomic.Int64
 }
 
 func newWorkPass() *workPass {
-	return &workPass{done: make(chan struct{})}
+	return &workPass{done: make(chan struct{}), started: time.Now()}
+}
+
+// elapsed renders the time since the step started, as m:ss or h:mm:ss.
+func (p *workPass) elapsed() string {
+	if p == nil {
+		return "0:00"
+	}
+	s := int(time.Since(p.started).Seconds())
+	if s >= 3600 {
+		return fmt.Sprintf("%d:%02d:%02d", s/3600, s/60%60, s%60)
+	}
+	return fmt.Sprintf("%d:%02d", s/60, s%60)
 }
 
 // start claims the pass for its command; it reports false when shutdown
@@ -63,6 +81,7 @@ func downloadCmd(ctx context.Context, pl *pipeline.Pipeline, session pipeline.Se
 		}
 		go func() {
 			var failed atomic.Int64
+			due := throttle(byteProgressInterval)
 			entries, failures, err := pl.Download(ctx, session, refs,
 				func(current, total int, ref string, perr error) {
 					if perr != nil {
@@ -76,6 +95,9 @@ func downloadCmd(ctx context.Context, pl *pipeline.Pipeline, session pipeline.Se
 					}
 				},
 				func(ref string, written, total int64) {
+					if !due(ref) {
+						return
+					}
 					// Non-blocking: byte updates are advisory, so drop them rather
 					// than stall the puller if the UI is busy draining the channel.
 					select {
@@ -94,6 +116,28 @@ func downloadCmd(ctx context.Context, pl *pipeline.Pipeline, session pipeline.Se
 			sendOrCancel(ctx, activity, downloadDoneMsg{entries: entries, failures: failures})
 		}()
 		return waitForActivity(activity)()
+	}
+}
+
+// byteProgressInterval is the least time between two byte updates of an image.
+// Every message redraws the screen, so a fast download would otherwise spend
+// more CPU on drawing than on pulling.
+const byteProgressInterval = 200 * time.Millisecond
+
+// throttle returns a function reporting whether a key was last let through at
+// least interval ago. It is safe for concurrent use.
+func throttle(interval time.Duration) func(key string) bool {
+	var mu sync.Mutex
+	last := map[string]time.Time{}
+	return func(key string) bool {
+		mu.Lock()
+		defer mu.Unlock()
+		now := time.Now()
+		if now.Sub(last[key]) < interval {
+			return false
+		}
+		last[key] = now
+		return true
 	}
 }
 
@@ -120,7 +164,10 @@ func bundleCmd(ctx context.Context, pl *pipeline.Pipeline, entries []bundle.Imag
 		if partial {
 			bundleFn = pl.BundlePartial
 		}
-		path, err := bundleFn(ctx, entries)
+		path, err := bundleFn(ctx, entries, func(written, total int64) {
+			pass.written.Store(written)
+			pass.total.Store(total)
+		})
 		if err != nil {
 			return errMsg{err}
 		}

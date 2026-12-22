@@ -22,6 +22,17 @@ import (
 	"github.com/julienhmmt/dockerdownloader/pkg/version"
 )
 
+// usageText lists what the program can do, above the flags in -h.
+const usageText = `Pull container images and bundle them for an airgapped site.
+
+Usage:
+  dockerdownloader [flags]                      review the image list and download (TUI)
+  dockerdownloader batch [flags] <images.yaml>  same without the TUI, for CI
+  dockerdownloader verify <bundle>              check that a bundle is intact
+  dockerdownloader diff <bundle-a> <bundle-b>   compare the images of two bundles
+  dockerdownloader version
+`
+
 func main() {
 	if len(os.Args) >= 2 {
 		switch os.Args[1] {
@@ -36,22 +47,29 @@ func main() {
 		case "version", "-version", "--version":
 			fmt.Println(version.String())
 			return
+		case "help":
+			fmt.Print(usageText)
+			return
 		}
 	}
 	configPath := flag.String("config", config.DefaultPath(), "path to config file")
 	imagesPath := flag.String("images", "", "override the image list file (default: images_file from config)")
 	values := registerDownloadFlags(flag.CommandLine)
 	theme := flag.String("theme", "", "TUI theme: auto (default, follow terminal), light, dark, high-contrast, ocean, or matrix")
+	flag.Usage = func() {
+		fmt.Fprint(os.Stderr, usageText+"\nFlags:\n")
+		flag.PrintDefaults()
+	}
 	flag.Parse()
 	if flag.NArg() > 0 {
 		fmt.Fprintf(os.Stderr, "error: unexpected argument %q\n", flag.Arg(0))
-		fmt.Fprintln(os.Stderr, "usage: dockerdownloader [flags] [-images images.yaml], or dockerdownloader batch [flags] <images.yaml>")
+		fmt.Fprint(os.Stderr, usageText)
 		os.Exit(exitUsage)
 	}
 
 	cfg, err := loadConfig(flag.CommandLine, *configPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "failed to load config: %v\n", err)
+		fmt.Fprintf(os.Stderr, "error: cannot load the config: %v\n", err)
 		os.Exit(1)
 	}
 	if *imagesPath != "" {
@@ -103,7 +121,7 @@ func loadImagesForTUI(cfg config.Config) (imgs []imagelist.Image, notice string,
 		return imgs, "", nil
 	}
 	if errors.Is(err, os.ErrNotExist) {
-		return nil, fmt.Sprintf("No image list at %s. Press 'a' to add one, or 'p' to purge cached images.", cfg.ImagesFile), nil
+		return nil, fmt.Sprintf("%s does not exist yet.", cfg.ImagesFile), nil
 	}
 	return nil, "", err
 }
@@ -283,18 +301,23 @@ func runBatch(args []string) int {
 	fs := flag.NewFlagSet("batch", flag.ExitOnError)
 	configPath := fs.String("config", config.DefaultPath(), "path to config file")
 	values := registerDownloadFlags(fs)
+	fs.Usage = func() {
+		fmt.Fprint(os.Stderr, "Download every image of the list and bundle them, without the TUI.\n\n"+
+			"Usage:\n  dockerdownloader batch [flags] <images.yaml>\n\nFlags:\n")
+		fs.PrintDefaults()
+	}
 	if err := fs.Parse(args); err != nil {
 		return exitUsage
 	}
 	rest := fs.Args()
 	if len(rest) != 1 {
-		fmt.Fprintln(os.Stderr, "usage: dockerdownloader batch [-config path] <images.yaml>")
+		fmt.Fprintln(os.Stderr, "usage: dockerdownloader batch [flags] <images.yaml>")
 		return exitUsage
 	}
 
 	cfg, err := loadConfig(fs, *configPath)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "failed to load config: %v\n", err)
+		fmt.Fprintf(os.Stderr, "error: cannot load the config: %v\n", err)
 		return exitError
 	}
 	cfg.ImagesFile = rest[0]
@@ -312,7 +335,7 @@ func runBatch(args []string) int {
 		return exitError
 	}
 	refs := imagelist.Refs(imgs)
-	fmt.Printf("downloading %d image(s) for %s\n", len(refs), cfg.Platform)
+	fmt.Printf("downloading %s for %s\n", countImages(len(refs)), cfg.Platform)
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
@@ -346,11 +369,12 @@ func runBatch(args []string) int {
 		fmt.Fprintln(os.Stderr, "batch: no images downloaded")
 		return exitError
 	}
+	fmt.Printf("bundling %s\n", countImages(len(entries)))
 	var path string
 	if len(failures) > 0 {
-		path, err = pl.BundlePartial(ctx, entries)
+		path, err = pl.BundlePartial(ctx, entries, nil)
 	} else {
-		path, err = pl.Bundle(ctx, entries)
+		path, err = pl.Bundle(ctx, entries, nil)
 	}
 	if errors.Is(err, context.Canceled) {
 		fmt.Fprintln(os.Stderr, "batch: interrupted while bundling, no bundle written")
@@ -362,10 +386,18 @@ func runBatch(args []string) int {
 	}
 	fmt.Printf("bundle: %s\n", path)
 	if len(failures) > 0 {
-		fmt.Fprintf(os.Stderr, "batch: %d image(s) failed and are missing from the bundle\n", len(failures))
+		fmt.Fprintf(os.Stderr, "batch: failed and missing from the bundle: %s\n", countImages(len(failures)))
 		return exitPartial
 	}
 	return exitOK
+}
+
+// countImages renders "1 image" or "3 images".
+func countImages(n int) string {
+	if n == 1 {
+		return "1 image"
+	}
+	return fmt.Sprintf("%d images", n)
 }
 
 // batchProgress prints one line per finished image to stdout.

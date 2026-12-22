@@ -24,7 +24,6 @@ type palette struct {
 	border    color.Color
 	surface   color.Color
 	termBG    color.Color // nil for auto (do not paint terminal background)
-	progress  [2]color.Color
 	isDark    bool
 }
 
@@ -45,7 +44,6 @@ func lightPalette() palette {
 		border:    hex("#9AA3B5"),
 		surface:   hex("#F4F1EA"),
 		termBG:    hex("#E6E2D8"),
-		progress:  [2]color.Color{hex("#6B5314"), hex("#C8BFA8")},
 		isDark:    false,
 	}
 }
@@ -64,7 +62,6 @@ func darkPalette() palette {
 		border:    hex("#39414F"),
 		surface:   hex("#1A1E26"),
 		termBG:    hex("#12151C"),
-		progress:  [2]color.Color{hex("#E6C766"), hex("#3A4230")},
 		isDark:    true,
 	}
 }
@@ -84,7 +81,6 @@ func highContrastPalette() palette {
 		border:    hex("#FFFFFF"),
 		surface:   hex("#000000"),
 		termBG:    hex("#000000"),
-		progress:  [2]color.Color{hex("#FFD400"), hex("#404040")},
 		isDark:    true,
 	}
 }
@@ -103,7 +99,6 @@ func oceanPalette() palette {
 		border:    hex("#2A4A5C"),
 		surface:   hex("#0D1B24"),
 		termBG:    hex("#081118"),
-		progress:  [2]color.Color{hex("#3DDCFF"), hex("#1A3544")},
 		isDark:    true,
 	}
 }
@@ -122,7 +117,6 @@ func matrixPalette() palette {
 		border:    hex("#1FA84A"),
 		surface:   hex("#050A05"),
 		termBG:    hex("#000000"),
-		progress:  [2]color.Color{hex("#39FF14"), hex("#0A2A12")},
 		isDark:    true,
 	}
 }
@@ -254,11 +248,6 @@ func textInputStyles(p palette) textinput.Styles {
 			Blink: true,
 		},
 	}
-}
-
-// progressColors returns the fill / empty track colors for the palette.
-func progressColors(p palette) (fill, empty color.Color) {
-	return p.progress[0], p.progress[1]
 }
 
 // themeBackground returns a forced terminal background color for named themes,

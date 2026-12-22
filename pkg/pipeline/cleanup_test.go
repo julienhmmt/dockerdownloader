@@ -58,7 +58,7 @@ func TestBundle_PreservesResumeTarballs(t *testing.T) {
 
 	_, err := pl.Bundle(context.Background(), []bundle.ImageEntry{{
 		TarPath: cached, SourceRef: "nginx:1.27", DestRef: "rgy.local/docker.io/library/nginx:1.27",
-	}})
+	}}, nil)
 	require.NoError(t, err)
 
 	_, err = os.Stat(cached)

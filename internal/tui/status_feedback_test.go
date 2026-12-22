@@ -51,14 +51,15 @@ func TestHandleAddImageKey_InvalidRefSetsStatus(t *testing.T) {
 	}
 }
 
-func TestHandleAddImageKey_ValidRefAppendsAndClearsStatus(t *testing.T) {
+func TestHandleAddImageKey_ValidRefAppendsAndConfirms(t *testing.T) {
 	m := newTestModel()
 	m.state = stateAddImage
 	m.addInput.SetValue("nginx:1.27")
 	got, _ := m.handleAddImageKey(keyPress("enter"))
 	m2 := got.(model)
 	assert.Equal(t, stateReview, m2.state)
-	assert.Empty(t, m2.status)
+	assert.Contains(t, m2.status, "Added nginx:1.27")
+	assert.True(t, m2.statusInfo)
 	require.Len(t, m2.reviewImages, 3)
 	assert.Equal(t, "nginx:1.27", m2.reviewImages[2].Ref)
 	assert.True(t, m2.reviewImages[2].Selected)

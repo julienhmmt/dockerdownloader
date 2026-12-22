@@ -140,7 +140,7 @@ func TestHandlePurgeConfirmKey_ConfirmDeletesSelected(t *testing.T) {
 
 	m = press(t, m.handlePurgeConfirmKey, "y")
 	assert.Equal(t, stateReview, m.state, "an emptied cache returns to review")
-	assert.Contains(t, m.status, "Purged 1 image(s)")
+	assert.Contains(t, m.status, "Purged 1 image,")
 	_, statErr := os.Stat(path)
 	assert.True(t, os.IsNotExist(statErr), "the tarball should be gone")
 	_, statErr = os.Stat(path + ".digest")
@@ -184,7 +184,7 @@ func TestViewPurgeConfirm_ShowsCountAndSize(t *testing.T) {
 
 	view := m.viewPurgeConfirm()
 	assert.Contains(t, view, "Confirm purge")
-	assert.Contains(t, view, "Delete 1 cached image(s)")
+	assert.Contains(t, view, "Delete 1 cached image,")
 	assert.Contains(t, view, "confirm")
 	assert.Contains(t, view, "cancel")
 }

@@ -17,7 +17,7 @@ import (
 func Run(cfg config.Config, logger *log.Logger, imgs []imagelist.Image, notice string) error {
 	m := newModel(cfg, logger, imgs)
 	if notice != "" {
-		m.setStatus(notice)
+		m.setInfo(notice)
 	}
 	program := tea.NewProgram(m, tea.WithFPS(30)) // half the default: less idle CPU, still smooth
 	final, err := program.Run()

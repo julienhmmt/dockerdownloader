@@ -252,20 +252,21 @@ func (p *Pipeline) Download(ctx context.Context, session Session, refs []string,
 // returns its path. Intermediate tarballs are left in place: a persistent
 // work_dir keeps them so -resume can rebuild the bundle without re-pulling,
 // and a temporary one is removed by the caller on exit. Cancelling ctx stops the
-// build and removes the unfinished archive.
-func (p *Pipeline) Bundle(ctx context.Context, entries []bundle.ImageEntry) (string, error) {
-	return p.bundleNamed(ctx, entries, p.cfg.BundleName)
+// build and removes the unfinished archive. progress, when non-nil, receives the
+// image bytes archived so far and their total.
+func (p *Pipeline) Bundle(ctx context.Context, entries []bundle.ImageEntry, progress func(written, total int64)) (string, error) {
+	return p.bundleNamed(ctx, entries, p.cfg.BundleName, progress)
 }
 
 // BundlePartial is Bundle for a run where some images failed. The archive gets
 // a "-partial" suffix so it cannot overwrite the complete bundle of the same name.
-func (p *Pipeline) BundlePartial(ctx context.Context, entries []bundle.ImageEntry) (string, error) {
-	return p.bundleNamed(ctx, entries, p.cfg.BundleName+"-partial")
+func (p *Pipeline) BundlePartial(ctx context.Context, entries []bundle.ImageEntry, progress func(written, total int64)) (string, error) {
+	return p.bundleNamed(ctx, entries, p.cfg.BundleName+"-partial", progress)
 }
 
 // bundleNamed writes the archive under the given name; Bundle and BundlePartial
 // differ only in that name.
-func (p *Pipeline) bundleNamed(ctx context.Context, entries []bundle.ImageEntry, name string) (string, error) {
+func (p *Pipeline) bundleNamed(ctx context.Context, entries []bundle.ImageEntry, name string, progress func(written, total int64)) (string, error) {
 	p.logger.Infof("creating bundle %q with %d images", name, len(entries))
 	if err := p.checkOutputSpace(entries); err != nil {
 		return "", err
@@ -277,6 +278,7 @@ func (p *Pipeline) bundleNamed(ctx context.Context, entries []bundle.ImageEntry,
 		OutputDir:   p.cfg.OutputDir,
 		Compression: p.cfg.Compression,
 		LoadOnly:    strings.Trim(p.cfg.RegistryPrefix, "/") == "",
+		Progress:    progress,
 	})
 	if err != nil {
 		return "", err

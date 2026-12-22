@@ -626,7 +626,7 @@ func TestBundle_NoImagesRejected(t *testing.T) {
 	// refuse rather than write a useless archive.
 	pl := newTestPipeline(&fakeSaver{}, 1)
 	pl.cfg.OutputDir = t.TempDir()
-	_, err := pl.Bundle(context.Background(), nil)
+	_, err := pl.Bundle(context.Background(), nil, nil)
 	assert.ErrorContains(t, err, "no images to bundle")
 }
 
@@ -646,7 +646,7 @@ func TestBundle_WritesArchive(t *testing.T) {
 		SourceRef: "nginx:1.27",
 		DestRef:   "rgy.local/docker.io/library/nginx:1.27",
 		Digest:    "sha256:abc",
-	}})
+	}}, nil)
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(out, "prod-bundle.tar.gz"), path)
 	_, err = os.Stat(path)
@@ -666,7 +666,7 @@ func TestBundlePartial_UsesPartialName(t *testing.T) {
 	pl.cfg.BundleName = "prod"
 	entries := []bundle.ImageEntry{{TarPath: tarPath, SourceRef: "nginx:1.27", DestRef: "rgy.local/nginx:1.27"}}
 
-	path, err := pl.BundlePartial(context.Background(), entries)
+	path, err := pl.BundlePartial(context.Background(), entries, nil)
 	require.NoError(t, err)
 	assert.Equal(t, filepath.Join(out, "prod-partial-bundle.tar.gz"), path)
 	_, err = os.Stat(path)
@@ -676,7 +676,7 @@ func TestBundlePartial_UsesPartialName(t *testing.T) {
 func TestBundlePartial_NoImagesRejected(t *testing.T) {
 	pl := newTestPipeline(&fakeSaver{}, 1)
 	pl.cfg.OutputDir = t.TempDir()
-	_, err := pl.BundlePartial(context.Background(), nil)
+	_, err := pl.BundlePartial(context.Background(), nil, nil)
 	assert.ErrorContains(t, err, "no images to bundle")
 }
 
