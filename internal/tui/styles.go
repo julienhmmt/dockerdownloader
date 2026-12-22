@@ -2,6 +2,7 @@ package tui
 
 import (
 	"image/color"
+	"strings"
 
 	"charm.land/bubbles/v2/textinput"
 	tea "charm.land/bubbletea/v2"
@@ -36,8 +37,8 @@ func lightPalette() palette {
 		accent:    hex("#6B5314"),
 		primary:   hex("#141820"),
 		secondary: hex("#3A4558"),
-		muted:     hex("#5A6478"),
-		faint:     hex("#8A93A6"),
+		muted:     hex("#4F586B"),
+		faint:     hex("#626A7C"),
 		hover:     hex("#E4D9BE"),
 		good:      hex("#0F6B52"),
 		bad:       hex("#A83224"),
@@ -55,8 +56,8 @@ func darkPalette() palette {
 		accent:    hex("#E0B84A"),
 		primary:   hex("#E8EBF1"),
 		secondary: hex("#A2ABC0"),
-		muted:     hex("#79839B"),
-		faint:     hex("#525C72"),
+		muted:     hex("#8E98B0"),
+		faint:     hex("#7E88A0"),
 		hover:     hex("#2A3344"),
 		good:      hex("#4FC9A6"),
 		bad:       hex("#E8786B"),
@@ -94,8 +95,8 @@ func oceanPalette() palette {
 		accent:    hex("#3DDCFF"),
 		primary:   hex("#E8F4FA"),
 		secondary: hex("#8FB8C9"),
-		muted:     hex("#6A91A3"),
-		faint:     hex("#3F5F70"),
+		muted:     hex("#7FA6B8"),
+		faint:     hex("#62899B"),
 		hover:     hex("#1A3544"),
 		good:      hex("#3DDBA0"),
 		bad:       hex("#FF7A7A"),
@@ -114,7 +115,7 @@ func matrixPalette() palette {
 		primary:   hex("#00FF66"),
 		secondary: hex("#00CC52"),
 		muted:     hex("#1FA84A"),
-		faint:     hex("#0F6B2E"),
+		faint:     hex("#199442"),
 		hover:     hex("#0A2A12"),
 		good:      hex("#39FF14"),
 		bad:       hex("#FF3333"),
@@ -168,6 +169,8 @@ type styleSet struct {
 	checked   lipgloss.Style
 	errorMsg  lipgloss.Style
 	success   lipgloss.Style
+	// base is the SGR sequence of the panel's own text and background colors.
+	base string
 	// raw colors for components that build styles outside styleSet (spinner,
 	// package list meta, progress).
 	palette palette
@@ -198,7 +201,9 @@ func newStyles(theme string, preferredIsDark bool) styleSet {
 	if paintSurface {
 		frame = frame.Background(p.surface)
 	}
+	base, _, _ := strings.Cut(fg(p.primary).Render("x"), "x")
 	return styleSet{
+		base:      base,
 		frame:     frame,
 		title:     fg(p.accent).Bold(true),
 		subtitle:  fg(p.secondary),
@@ -215,6 +220,15 @@ func newStyles(theme string, preferredIsDark bool) styleSet {
 		success:   fg(p.good).Bold(true),
 		palette:   p,
 	}
+}
+
+// keepBase restores the panel colors after every style reset in s. A reset
+// drops the frame's colors too, so without this any unstyled text or padding
+// that follows falls back to the host terminal's colors: unreadable when a named
+// theme and the terminal disagree on light or dark.
+func (s styleSet) keepBase(text string) string {
+	const reset = "\x1b[m"
+	return strings.ReplaceAll(text, reset, reset+s.base)
 }
 
 // textInputStyles builds bubbles textinput styles that match the active palette.

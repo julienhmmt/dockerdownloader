@@ -1,6 +1,8 @@
 package tui
 
 import (
+	"fmt"
+
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/julienhmmt/dockerdownloader/pkg/config"
@@ -17,10 +19,11 @@ func Run(cfg config.Config, logger *log.Logger, imgs []imagelist.Image, notice s
 	if notice != "" {
 		m.setStatus(notice)
 	}
-	program := tea.NewProgram(m)
+	program := tea.NewProgram(m, tea.WithFPS(30)) // half the default: less idle CPU, still smooth
 	final, err := program.Run()
 	if fm, ok := final.(model); ok {
 		fm.shutdown()
+		fmt.Print(fm.exitSummary())
 	}
 	return err
 }

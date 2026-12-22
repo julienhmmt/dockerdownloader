@@ -31,6 +31,13 @@ Fixes from a full review of the application. No new runtime dependencies.
 - The error screen offers `r` to build the bundle again without downloading.
 - Failures are counted live, list screens fit the terminal, and retried images
   keep their place in the list.
+- Themes: every text and background uses the theme's colors (image names were
+  unreadable while downloading with a light theme on a dark terminal), and
+  secondary text has a contrast of at least 4.5:1.
+- On the failures screen, `esc` goes back to the list instead of quitting and
+  losing the downloaded images.
+- Small terminals get a compact layout that keeps the keys visible.
+- The bundle path and the next commands are printed when the TUI quits.
 - Bundles are created with mode `0644` instead of `0600`.
 - `verify` rejects an archive truncated in its last bytes.
 - SBOM package URLs carry the resolved digest, the full repository and the tag.

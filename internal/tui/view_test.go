@@ -106,7 +106,7 @@ func TestRenderHelp_SingleToken(t *testing.T) {
 
 func TestFrameCentersWhenSized(t *testing.T) {
 	m := newTestModel()
-	out := m.frame("hello")
+	out := m.frame("hello", "")
 	// A rounded border draws corner glyphs around the content.
 	assert.Contains(t, out, "╭")
 	assert.Contains(t, out, "╰")

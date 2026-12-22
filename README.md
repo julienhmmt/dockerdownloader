@@ -197,9 +197,9 @@ bundle of the same name.
 | Screen   | Keys                                                                                                                                                                       |
 | -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Review   | `space` toggle · `A` select/deselect all · `a` add image · `d` delete · `j`/`k` move · `pgup`/`pgdn` page · `g`/`G` jump · `p` purge cache · `enter` download · `esc` quit |
-| Purge    | `space` toggle · `a` all · `j`/`k` move · `pgup`/`pgdn` page · `g`/`G` jump · `enter` confirm · `esc` back                                                                 |
+| Purge    | `space` toggle · `A` all · `j`/`k` move · `pgup`/`pgdn` page · `g`/`G` jump · `enter` confirm · `esc` back                                                                 |
 | Download | `esc` cancel (finished images are reused by the next pass)                                                                                                                               |
-| Failures | `j`/`k` move · `r` retry failed · `c` continue with what downloaded · `q` abort                                                                                            |
+| Failures | `j`/`k` move · `r` retry failed · `c` continue with what downloaded · `esc` back to the list (downloaded images are reused) · `q` quit                                                                                            |
 | Error    | `r` build the bundle again (when that step failed) · `q` quit |
 | Any      | `ctrl+t` theme menu (not while downloading or bundling) · `ctrl+c` quit                                                                                                                                        |
 

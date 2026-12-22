@@ -113,6 +113,11 @@ type model struct {
 	// state). Cleared on most navigation. Prefer status over stateError for
 	// recoverable UX (empty selection, invalid input, soft validation).
 	status string
+	// statusInfo marks status as plain information or a confirmation rather than
+	// a problem, so it is not shown in the error color.
+	statusInfo bool
+	// measuring is set while chromeRows renders a screen to count its rows.
+	measuring bool
 
 	// Theme menu (Ctrl+T). themeMenuReturn is the screen to restore on
 	// confirm/cancel; themeBeforeMenu is the theme restored if the user Escs
@@ -149,11 +154,14 @@ func (m model) shutdown() {
 	removeTempWorkDir(m.session)
 }
 
-// setStatus stores a soft status message for the next render.
-func (m *model) setStatus(s string) { m.status = s }
+// setStatus stores a soft status message about a problem for the next render.
+func (m *model) setStatus(s string) { m.status, m.statusInfo = s, false }
+
+// setInfo stores a soft status message that reports no problem.
+func (m *model) setInfo(s string) { m.status, m.statusInfo = s, true }
 
 // clearStatus clears any soft status message.
-func (m *model) clearStatus() { m.status = "" }
+func (m *model) clearStatus() { m.status, m.statusInfo = "", false }
 
 // newModel constructs the root model from cfg and the pre-validated image list.
 func newModel(cfg config.Config, logger *log.Logger, imgs []imagelist.Image) model {
@@ -170,8 +178,9 @@ func newModel(cfg config.Config, logger *log.Logger, imgs []imagelist.Image) mod
 
 	fill, empty := progressColors(styles.palette)
 	prog := progress.New(
-		progress.WithColors(fill, empty),
+		progress.WithColors(fill), // one color: a blend would ignore later theme changes
 		progress.WithWidth(60),
+		progress.WithoutPercentage(), // drawn by the view, in the theme's colors
 	)
 	prog.EmptyColor = empty
 
@@ -179,6 +188,7 @@ func newModel(cfg config.Config, logger *log.Logger, imgs []imagelist.Image) mod
 	add.Placeholder = "registry/repo:tag"
 	add.SetStyles(textInputStyles(styles.palette))
 	add.CharLimit = 200
+	add.SetWidth(addInputWidth(maxFrameWidth - 6))
 
 	ctx, cancel := context.WithCancel(context.Background())
 
@@ -245,7 +255,7 @@ func (m *model) previewThemeAtCursor() {
 // screen. Selecting auto re-requests terminal background detection.
 func (m *model) confirmThemeMenu() tea.Cmd {
 	m.clearStatus()
-	m.setStatus("Theme: " + config.NormalizeTheme(m.cfg.Theme))
+	m.setInfo("Theme: " + config.NormalizeTheme(m.cfg.Theme))
 	m.state = m.themeMenuReturn
 	if config.NormalizeTheme(m.cfg.Theme) == config.ThemeAuto {
 		m.bgKnown = false
@@ -268,11 +278,15 @@ func (m *model) cancelThemeMenu() tea.Cmd {
 	return nil
 }
 
-// Init starts the spinner and, for theme=auto, requests the terminal background.
+// addInputWidth is the width of the add-image field for a given content width:
+// the "> " prompt and the cursor take three cells.
+func addInputWidth(inner int) int { return max(1, inner-3) }
+
+// Init requests the terminal background for theme=auto. The spinner starts with
+// the first download or bundle, so an idle screen is not redrawn.
 func (m model) Init() tea.Cmd {
-	cmds := []tea.Cmd{m.spinner.Tick}
 	if config.NormalizeTheme(m.cfg.Theme) == config.ThemeAuto {
-		cmds = append(cmds, tea.RequestBackgroundColor)
+		return tea.RequestBackgroundColor
 	}
-	return tea.Batch(cmds...)
+	return nil
 }
