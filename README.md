@@ -31,7 +31,7 @@ go install github.com/julienhmmt/dockerdownloader@latest
 make build          # → ./dockerdownloader
 ```
 
-Requires Go 1.27.4+ to build (earlier 1.27.x releases carry GO-2026-6809 and GO-2026-6859). No runtime dependencies.
+Requires Go 1.27.5+ to build (earlier 1.27.x releases carry known standard library vulnerabilities, latest: GO-2026-7038, 7049, 7051, 7052). No runtime dependencies.
 
 ## Quick start
 

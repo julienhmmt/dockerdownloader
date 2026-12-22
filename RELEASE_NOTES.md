@@ -18,6 +18,11 @@ Fixes from a full review of the application. No new runtime dependencies.
 - `dockerdownloader images.yaml` is a usage error instead of silently ignoring
   the argument. A reference without a tag (`nginx`) is accepted as `latest`.
 
+## Security
+
+- **Go 1.27.5 required.** Fixes GO-2026-7038, GO-2026-7049, GO-2026-7051 and
+  GO-2026-7052 in `net/http` and `encoding/json`.
+
 ## Fixes
 
 - A download that receives no data for 5 minutes is aborted and retried.
@@ -42,7 +47,7 @@ amd64 and arm64; `checksums.txt` covers every artifact).
 ## Compatibility
 
 Bundles produced by earlier versions remain valid. Building from source requires
-Go 1.27.4+.
+Go 1.27.5+.
 
 ## License
 
