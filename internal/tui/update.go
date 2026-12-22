@@ -108,6 +108,13 @@ func (m model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.cancel()
 		return m, tea.Quit
 	}
+	if msg.String() != m.quitArmed {
+		m.quitArmed = ""
+	}
+	if msg.String() == "?" && len(helpKeys(m.state)) > 0 {
+		m.openHelp()
+		return m, nil
+	}
 	// Global theme menu — ctrl+t so it works even while typing in the
 	// add-image field and never collides with single-letter bindings.
 	// Re-pressing while already in the menu is a no-op (use Esc to cancel).
@@ -135,6 +142,12 @@ func (m model) handleKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.handlePurgeKey(msg)
 	case statePurgeConfirm:
 		return m.handlePurgeConfirmKey(msg)
+	case stateHelp:
+		switch msg.String() {
+		case "esc", "q", "?", "enter":
+			m.state = m.helpReturn
+		}
+		return m, nil
 	case stateDownloading, stateBundling:
 		return m.handleBusyKey(msg)
 	case stateDone, stateError:
@@ -208,12 +221,35 @@ func (m model) handleBusyKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	return m, nil
 }
 
+// quit ends the program. When that would delete downloaded images that are not
+// in a bundle yet, the first press only warns and the second one quits.
+func (m model) quit(key string) (tea.Model, tea.Cmd) {
+	if n := len(m.entries); n > 0 && m.session.TempWorkDir && m.state != stateDone && m.quitArmed != key {
+		m.quitArmed = key
+		m.setStatus(fmt.Sprintf("%s downloaded but not bundled will be lost. Press %s again to quit.", plural(n, "image"), key))
+		return m, nil
+	}
+	m.cancel()
+	return m, tea.Quit
+}
+
+// statusRefWidth caps an image reference quoted in a status line.
+const statusRefWidth = 40
+
+// plural renders a count with its noun: "1 image", "3 images".
+func plural(n int, noun string) string {
+	if n == 1 {
+		return "1 " + noun
+	}
+	return fmt.Sprintf("%d %ss", n, noun)
+}
+
 // handleReviewKey processes the image review checklist.
 func (m model) handleReviewKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	m.clearStatus()
 	switch msg.String() {
 	case "esc":
-		m.cancel()
-		return m, tea.Quit
+		return m.quit("esc")
 	case "up", "k":
 		if m.reviewCursor > 0 {
 			m.reviewCursor--
@@ -249,9 +285,7 @@ func (m model) handleReviewKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		for index := range m.reviewImages {
 			m.reviewImages[index].Selected = selectAll
 		}
-		m.clearStatus()
 	case "a":
-		m.clearStatus()
 		m.addInput.SetValue("")
 		m.addInput.Focus()
 		m.state = stateAddImage
@@ -261,10 +295,18 @@ func (m model) handleReviewKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case "d":
 		if len(m.reviewImages) > 0 {
-			m.reviewImages = append(m.reviewImages[:m.reviewCursor], m.reviewImages[m.reviewCursor+1:]...)
+			m.removed = &removedImage{image: m.reviewImages[m.reviewCursor], index: m.reviewCursor}
+			m.setInfo(fmt.Sprintf("Removed %s for this run. Press u to undo.", truncateMiddle(m.removed.image.Ref, statusRefWidth)))
+			m.reviewImages = slices.Delete(m.reviewImages, m.reviewCursor, m.reviewCursor+1)
 			if m.reviewCursor >= len(m.reviewImages) && m.reviewCursor > 0 {
 				m.reviewCursor--
 			}
+		}
+	case "u":
+		if m.removed != nil {
+			m.reviewCursor = min(m.removed.index, len(m.reviewImages))
+			m.reviewImages = slices.Insert(m.reviewImages, m.reviewCursor, m.removed.image)
+			m.removed = nil
 		}
 	case "enter":
 		// A bundle with no images has nothing to load or push, so refuse rather
@@ -281,7 +323,6 @@ func (m model) handleReviewKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.setStatus(stillStoppingStatus)
 			return m, nil
 		}
-		m.clearStatus()
 		session, err := m.startSession()
 		if err != nil {
 			m.err = err
@@ -345,6 +386,7 @@ func (m model) startSession() (pipeline.Session, error) {
 // handleDownloadReviewKey processes the post-download failures screen, where the
 // user can retry failed images, continue with what downloaded, or abort.
 func (m model) handleDownloadReviewKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	m.clearStatus()
 	switch msg.String() {
 	case "up", "k":
 		if m.failCursor > 0 {
@@ -376,7 +418,6 @@ func (m model) handleDownloadReviewKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd)
 			m.setStatus(stillStoppingStatus)
 			return m, nil
 		}
-		m.clearStatus()
 		m.errStep = "download"
 		return m.startDownloadPass(failureRefs(m.failures))
 	case "c":
@@ -387,16 +428,14 @@ func (m model) handleDownloadReviewKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd)
 	case "esc":
 		// Back to the list, like esc everywhere else. The downloaded images stay
 		// in the work dir and the next run reuses them.
-		m.clearStatus()
 		if n := len(m.entries); n > 0 {
-			m.setInfo(fmt.Sprintf("%d downloaded image(s) kept until you quit; the next download reuses them.", n))
+			m.setInfo(fmt.Sprintf("%s already downloaded; the next download reuses what it can.", plural(n, "image")))
 		}
 		m.state = stateReview
 		m.ensureReviewCursorVisible()
 		return m, nil
 	case "q":
-		m.cancel()
-		return m, tea.Quit
+		return m.quit("q")
 	}
 	m.ensureFailCursorVisible()
 	return m, nil
@@ -429,9 +468,9 @@ func (m *model) openPurge() {
 // handlePurgeKey processes the cached-image purge list: space toggles an entry,
 // A (or a) toggles all, enter asks for confirmation, esc returns to the review screen.
 func (m model) handlePurgeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	m.clearStatus()
 	switch msg.String() {
 	case "esc", "q":
-		m.clearStatus()
 		m.state = stateReview
 		m.ensureReviewCursorVisible()
 		return m, nil
@@ -470,7 +509,6 @@ func (m model) handlePurgeKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.setStatus("Select at least one image (space).")
 			return m, nil
 		}
-		m.clearStatus()
 		m.state = statePurgeConfirm
 		return m, nil
 	}
@@ -504,11 +542,11 @@ func (m model) performPurge() model {
 	m.state = statePurge
 	switch {
 	case err != nil:
-		m.setStatus(fmt.Sprintf("Purged %d image(s), freed %s, with errors: %v", removed, humanBytes(freed), err))
+		m.setStatus(fmt.Sprintf("Purged %s, freed %s, with errors: %v", plural(removed, "image"), humanBytes(freed), err))
 	case listErr != nil:
-		m.setStatus(fmt.Sprintf("Purged %d image(s), freed %s; cannot reload cache: %v", removed, humanBytes(freed), listErr))
+		m.setStatus(fmt.Sprintf("Purged %s, freed %s; cannot reload cache: %v", plural(removed, "image"), humanBytes(freed), listErr))
 	default:
-		m.setInfo(fmt.Sprintf("Purged %d image(s), freed %s.", removed, humanBytes(freed)))
+		m.setInfo(fmt.Sprintf("Purged %s, freed %s.", plural(removed, "image"), humanBytes(freed)))
 	}
 	if len(entries) == 0 {
 		m.state = stateReview
@@ -564,8 +602,14 @@ func (m model) handleAddImageKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		if !imagelist.ValidRef(ref) {
 			// Stay on add screen so the user can edit; do not abort review.
-			m.setStatus("Invalid image reference.")
+			m.setStatus("Invalid image reference. Expected registry/repo:tag, for example nginx:1.27.")
 			return m, nil
+		}
+		for _, img := range m.reviewImages {
+			if imagelist.PullRef(img.Ref) == imagelist.PullRef(ref) {
+				m.setStatus(img.Ref + " is already in the list.")
+				return m, nil
+			}
 		}
 		if err := imagelist.ValidateDest(append(m.reviewImages, imagelist.Image{Ref: ref}), m.cfg.RegistryPrefix); err != nil {
 			m.setStatus(err.Error())
@@ -573,8 +617,9 @@ func (m model) handleAddImageKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		m.reviewImages = append(m.reviewImages, imagelist.Image{Ref: ref, Selected: true})
 		m.reviewCursor = len(m.reviewImages) - 1
+		m.removed = nil // it could now be a duplicate
 		m.addInput.Blur()
-		m.clearStatus()
+		m.setInfo(fmt.Sprintf("Added %s for this run; %s is not changed.", truncateMiddle(ref, statusRefWidth), m.cfg.ImagesFile))
 		m.state = stateReview
 		m.ensureReviewCursorVisible()
 		return m, nil
@@ -593,11 +638,12 @@ func (m model) handleEndKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	switch msg.String() {
 	case "r":
 		if m.canRetryBundle() {
+			m.clearStatus()
 			return m.startBundle()
 		}
 	case "q", "esc", "enter":
-		m.cancel()
-		return m, tea.Quit
+		m.clearStatus()
+		return m.quit(msg.String())
 	}
 	return m, nil
 }

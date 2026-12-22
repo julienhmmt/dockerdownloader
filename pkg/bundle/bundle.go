@@ -86,6 +86,9 @@ type Spec struct {
 	// SKIP_PUSH=0 is set. Use it when the images were not retagged for a private
 	// registry, since their destination is then the public registry they came from.
 	LoadOnly bool
+	// Progress, when non-nil, receives the image bytes archived so far and their
+	// total. It is called often, from the goroutine that builds the bundle.
+	Progress func(written, total int64)
 }
 
 // Create is CreateContext without cancellation.
@@ -151,9 +154,10 @@ func CreateContext(ctx context.Context, spec Spec) (path string, err error) {
 	if reproducible {
 		fileModTime = now
 	}
+	onRead := progressCounter(spec)
 	for _, image := range spec.Images {
 		name := "images/" + filepath.Base(image.TarPath)
-		sum, err := writeFileFromDisk(ctx, tarWriter, image.TarPath, name, fileModTime)
+		sum, err := writeFileFromDisk(ctx, tarWriter, image.TarPath, name, fileModTime, onRead)
 		if err != nil {
 			return "", err
 		}
@@ -333,24 +337,47 @@ func shellQuote(s string) string {
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
 
+// progressCounter returns a callback that adds up the image bytes read and
+// reports them to spec.Progress, or nil when nobody listens.
+func progressCounter(spec Spec) func(n int) {
+	if spec.Progress == nil {
+		return nil
+	}
+	var written, total int64
+	for _, image := range spec.Images {
+		if info, err := os.Stat(image.TarPath); err == nil {
+			total += info.Size()
+		}
+	}
+	return func(n int) {
+		written += int64(n)
+		spec.Progress(written, total)
+	}
+}
+
 // ctxReader stops reading once ctx is cancelled, so a multi-GB copy can be
-// interrupted.
+// interrupted. onRead, when non-nil, receives the size of every read.
 type ctxReader struct {
-	ctx context.Context
-	r   io.Reader
+	ctx    context.Context
+	r      io.Reader
+	onRead func(n int)
 }
 
 func (c ctxReader) Read(p []byte) (int, error) {
 	if err := c.ctx.Err(); err != nil {
 		return 0, err
 	}
-	return c.r.Read(p)
+	n, err := c.r.Read(p)
+	if c.onRead != nil {
+		c.onRead(n)
+	}
+	return n, err
 }
 
 // writeFileFromDisk copies the file at srcPath into the archive under name and
 // returns the hex-encoded sha256 of its contents. A non-zero modTime overrides
 // the file's own mtime, so a reproducible build stamps every entry identically.
-func writeFileFromDisk(ctx context.Context, tarWriter *tar.Writer, srcPath, name string, modTime time.Time) (string, error) {
+func writeFileFromDisk(ctx context.Context, tarWriter *tar.Writer, srcPath, name string, modTime time.Time, onRead func(n int)) (string, error) {
 	file, err := os.Open(srcPath)
 	if err != nil {
 		return "", err
@@ -375,7 +402,7 @@ func writeFileFromDisk(ctx context.Context, tarWriter *tar.Writer, srcPath, name
 		return "", err
 	}
 	hasher := sha256.New()
-	if _, err := io.Copy(io.MultiWriter(tarWriter, hasher), ctxReader{ctx, file}); err != nil {
+	if _, err := io.Copy(io.MultiWriter(tarWriter, hasher), ctxReader{ctx, file, onRead}); err != nil {
 		return "", err
 	}
 	return hex.EncodeToString(hasher.Sum(nil)), nil

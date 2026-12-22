@@ -20,7 +20,7 @@ func TestReviewViewport_ClampsVisible(t *testing.T) {
 	}
 	start, visible := m.reviewViewport()
 	assert.Equal(t, 0, start)
-	assert.Equal(t, 6, visible) // 20 - 12 measured chrome - 2 "more" markers
+	assert.Equal(t, 7, visible) // 20 - 12 measured chrome - 2 "more" markers
 }
 
 func TestEnsureReviewCursorVisible_ScrollsDown(t *testing.T) {

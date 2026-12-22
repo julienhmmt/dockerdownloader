@@ -3,6 +3,7 @@ package tui
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
@@ -285,7 +286,7 @@ func TestHandleAddImageKey_AddsValidRef(t *testing.T) {
 	assert.Equal(t, "nginx:1.27", m2.reviewImages[2].Ref)
 	assert.True(t, m2.reviewImages[2].Selected)
 	assert.Equal(t, 2, m2.reviewCursor)
-	assert.Empty(t, m2.status)
+	assert.Contains(t, m2.status, "Added nginx:1.27")
 }
 
 func TestHandleAddImageKey_RejectsInvalidRef(t *testing.T) {
@@ -302,10 +303,10 @@ func TestHandleAddImageKey_RejectsInvalidRef(t *testing.T) {
 func TestHandleAddImageKey_RejectsDuplicateDestination(t *testing.T) {
 	m := newTestModel()
 	m.state = stateAddImage
-	// "docker.io/library/nginx:1.27" and "nginx:1.27" mirror to the same dest.
+	// A digest is dropped from the destination, so two digests of a tag collide.
 	m.cfg.RegistryPrefix = "rgy01.domain.local"
-	m.reviewImages = append(m.reviewImages, imagelist.Image{Ref: "nginx:1.27", Selected: true})
-	m.addInput.SetValue("docker.io/library/nginx:1.27")
+	m.reviewImages = append(m.reviewImages, imagelist.Image{Ref: "quay.io/team/app:1@sha256:" + strings.Repeat("a", 64), Selected: true})
+	m.addInput.SetValue("quay.io/team/app:1@sha256:" + strings.Repeat("b", 64))
 	got, _ := m.handleAddImageKey(keyPress("enter"))
 	m2 := got.(model)
 	assert.Equal(t, stateAddImage, m2.state)

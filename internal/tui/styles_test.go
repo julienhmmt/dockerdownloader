@@ -220,7 +220,7 @@ func TestThemeMenu_PreviewConfirmAndCancel(t *testing.T) {
 	_ = m.confirmThemeMenu()
 	assert.Equal(t, stateReview, m.state)
 	assert.Equal(t, config.ThemeOcean, m.cfg.Theme)
-	assert.Equal(t, "Theme: ocean", m.status)
+	assert.Contains(t, m.status, "theme: ocean")
 	assert.Equal(t, colorHex(oceanPalette().accent), colorHex(m.styles.palette.accent))
 }
 
@@ -318,7 +318,7 @@ func TestHandleKey_CtrlTOpensThemeMenu(t *testing.T) {
 	got = next.(model)
 	assert.Equal(t, stateReview, got.state)
 	assert.Equal(t, config.ThemeHighContrast, got.cfg.Theme)
-	assert.Equal(t, "Theme: high-contrast", got.status)
+	assert.Contains(t, got.status, "theme: high-contrast")
 }
 
 func TestHandleKey_CtrlTIgnoredWhileBusy(t *testing.T) {

@@ -97,7 +97,7 @@ func TestBundle_InsufficientOutputSpaceFailsBeforeCreate(t *testing.T) {
 	pl.cfg.BundleName = "prod"
 	entries := []bundle.ImageEntry{writeSizedTar(t, t.TempDir(), "a.tar", 1024)}
 
-	_, err := pl.Bundle(context.Background(), entries)
+	_, err := pl.Bundle(context.Background(), entries, nil)
 	assert.ErrorContains(t, err, "insufficient disk space")
 	assert.NoFileExists(t, filepath.Join(pl.cfg.OutputDir, "prod-bundle.tar.gz"))
 }

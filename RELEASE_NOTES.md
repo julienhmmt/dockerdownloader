@@ -34,6 +34,13 @@ Fixes from a full review of the application. No new runtime dependencies.
 - Themes: every text and background uses the theme's colors (image names were
   unreadable while downloading with a light theme on a dark terminal), and
   secondary text has a contrast of at least 4.5:1.
+- The footer shows the main keys only; `?` lists all of them.
+- Building the bundle shows its progress; elapsed time is shown while busy.
+- Failed images show a plain reason, with the full error below the list.
+- `d` can be undone with `u`, and quitting warns before downloaded images that
+  are not bundled yet are lost.
+- A bundle with missing images is announced as partial.
+- `dockerdownloader help` and `-h` list the subcommands.
 - On the failures screen, `esc` goes back to the list instead of quitting and
   losing the downloaded images.
 - Small terminals get a compact layout that keeps the keys visible.

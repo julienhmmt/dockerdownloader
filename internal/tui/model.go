@@ -3,6 +3,7 @@ package tui
 
 import (
 	"context"
+	"fmt"
 
 	"charm.land/bubbles/v2/progress"
 	"charm.land/bubbles/v2/spinner"
@@ -31,7 +32,14 @@ const (
 	stateThemeMenu
 	statePurge
 	statePurgeConfirm
+	stateHelp
 )
+
+// removedImage remembers where a removed image was in the list.
+type removedImage struct {
+	image imagelist.Image
+	index int
+}
 
 // imageProgress is the byte-level progress of one in-flight image pull.
 type imageProgress struct {
@@ -118,6 +126,13 @@ type model struct {
 	statusInfo bool
 	// measuring is set while chromeRows renders a screen to count its rows.
 	measuring bool
+	// quitArmed is the key that asked to quit while downloaded images would be
+	// lost; pressing it again quits.
+	quitArmed string
+	// removed is the last image taken off the review list, for undo.
+	removed *removedImage
+	// helpReturn is the screen the help was opened from.
+	helpReturn state
 
 	// Theme menu (Ctrl+T). themeMenuReturn is the screen to restore on
 	// confirm/cancel; themeBeforeMenu is the theme restored if the user Escs
@@ -176,13 +191,14 @@ func newModel(cfg config.Config, logger *log.Logger, imgs []imagelist.Image) mod
 	spin.Spinner = spinner.Dot
 	spin.Style = lipgloss.NewStyle().Foreground(styles.palette.accent)
 
-	fill, empty := progressColors(styles.palette)
+	// Same strokes and colors as the per-image bars.
 	prog := progress.New(
-		progress.WithColors(fill), // one color: a blend would ignore later theme changes
+		progress.WithFillCharacters('━', '─'),
+		progress.WithColors(styles.palette.accent), // one color: a blend would ignore later theme changes
 		progress.WithWidth(60),
 		progress.WithoutPercentage(), // drawn by the view, in the theme's colors
 	)
-	prog.EmptyColor = empty
+	prog.EmptyColor = styles.palette.faint
 
 	add := textinput.New()
 	add.Placeholder = "registry/repo:tag"
@@ -223,9 +239,8 @@ func (m *model) applyTheme() {
 		m.bgKnown = true
 	}
 	m.spinner.Style = lipgloss.NewStyle().Foreground(m.styles.palette.accent)
-	fill, empty := progressColors(m.styles.palette)
-	m.progress.FullColor = fill
-	m.progress.EmptyColor = empty
+	m.progress.FullColor = m.styles.palette.accent
+	m.progress.EmptyColor = m.styles.palette.faint
 	// Text inputs keep dark-default ANSI styles unless re-themed — fix that so
 	// light mode does not show a white prompt/placeholder on cream.
 	m.addInput.SetStyles(textInputStyles(m.styles.palette))
@@ -255,7 +270,11 @@ func (m *model) previewThemeAtCursor() {
 // screen. Selecting auto re-requests terminal background detection.
 func (m *model) confirmThemeMenu() tea.Cmd {
 	m.clearStatus()
-	m.setInfo("Theme: " + config.NormalizeTheme(m.cfg.Theme))
+	theme := config.NormalizeTheme(m.cfg.Theme)
+	m.setInfo("Theme: " + theme)
+	if theme != m.themeBeforeMenu {
+		m.setInfo(fmt.Sprintf("Theme: %s, for this run. Set \"theme: %s\" in the config to keep it.", theme, theme))
+	}
 	m.state = m.themeMenuReturn
 	if config.NormalizeTheme(m.cfg.Theme) == config.ThemeAuto {
 		m.bgKnown = false

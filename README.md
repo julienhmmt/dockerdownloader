@@ -4,7 +4,7 @@ A single Go binary that pulls a list of container images and packages them into
 one integrity-checked `.tar.gz` / `.tar.zst` bundle for airgapped
 infrastructure. Interactive TUI, or headless for CI.
 
-![Image review](img/dockerdownload-0.0.4-1-image-review.png)
+![Image review](img/dockerdownload-0.0.5-1-image-review.png)
 
 - **No Docker daemon, no external binaries.** Images are pulled with
   [go-containerregistry](https://github.com/google/go-containerregistry), so the
@@ -57,27 +57,27 @@ Output: `archives/images-bundle.tar.gz` plus `archives/images-bundle.tar.gz.sha2
 
 Review the image list:
 
-![Image review](img/dockerdownload-0.0.4-1-image-review.png)
+![Image review](img/dockerdownload-0.0.5-1-image-review.png)
 
 Add an image manually:
 
-![Add image](img/dockerdownload-0.0.4-2-add-image.png)
+![Add image](img/dockerdownload-0.0.5-2-add-image.png)
 
 Download with per-image progress:
 
-![Downloading images](img/dockerdownload-0.0.4-3-downloading-images.png)
+![Downloading images](img/dockerdownload-0.0.5-3-downloading-images.png)
 
 Bundle created:
 
-![Bundle created](img/dockerdownload-0.0.4-4-bundle-created.png)
+![Bundle created](img/dockerdownload-0.0.5-4-bundle-created.png)
 
 Purge the persistent work-dir cache:
 
-![Purge cache](img/dockerdownload-0.0.4-5-purge-cache.png)
+![Purge cache](img/dockerdownload-0.0.5-5-purge-cache.png)
 
 Confirm before deleting cached images:
 
-![Confirm purge](img/dockerdownload-0.0.4-6-purge-confirm.png)
+![Confirm purge](img/dockerdownload-0.0.5-6-purge-confirm.png)
 
 ### Themes
 
@@ -85,7 +85,7 @@ Confirm before deleting cached images:
 
 | Light                                              | Dark                                             | High contrast                                                      | Ocean                                              | Matrix                                               |
 | -------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------ | -------------------------------------------------- | ---------------------------------------------------- |
-| ![Light](img/dockerdownload-0.0.4-theme-light.png) | ![Dark](img/dockerdownload-0.0.4-theme-dark.png) | ![High contrast](img/dockerdownload-0.0.4-theme-high-contrast.png) | ![Ocean](img/dockerdownload-0.0.4-theme-ocean.png) | ![Matrix](img/dockerdownload-0.0.4-theme-matrix.png) |
+| ![Light](img/dockerdownload-0.0.5-theme-light.png) | ![Dark](img/dockerdownload-0.0.5-theme-dark.png) | ![High contrast](img/dockerdownload-0.0.5-theme-high-contrast.png) | ![Ocean](img/dockerdownload-0.0.5-theme-ocean.png) | ![Matrix](img/dockerdownload-0.0.5-theme-matrix.png) |
 
 ## Airgapped side
 
@@ -168,7 +168,7 @@ checks it when present and reports whether the archive checksum was verified.
 tag; development builds report `dev` or the `git describe` value when built with
 `make build`.
 
-![Version and verify output](img/dockerdownload-0.0.4-version.png)
+![Version and verify output](img/dockerdownload-0.0.5-version.png)
 
 ### Flags
 
@@ -194,14 +194,21 @@ bundle of the same name.
 
 ## TUI keys
 
-| Screen   | Keys                                                                                                                                                                       |
-| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Review   | `space` toggle · `A` select/deselect all · `a` add image · `d` delete · `j`/`k` move · `pgup`/`pgdn` page · `g`/`G` jump · `p` purge cache · `enter` download · `esc` quit |
-| Purge    | `space` toggle · `A` all · `j`/`k` move · `pgup`/`pgdn` page · `g`/`G` jump · `enter` confirm · `esc` back                                                                 |
-| Download | `esc` cancel (finished images are reused by the next pass)                                                                                                                               |
-| Failures | `j`/`k` move · `r` retry failed · `c` continue with what downloaded · `esc` back to the list (downloaded images are reused) · `q` quit                                                                                            |
+The footer shows the main keys; `?` lists all of them.
+
+| Screen   | Keys |
+| -------- | ---- |
+| Review   | `enter` download · `space` toggle · `A` select/deselect all · `a` add image · `d` remove · `u` undo · `p` purge cache · `esc` quit |
+| Purge    | `enter` confirm · `space` toggle · `A` all · `esc` back |
+| Download | `esc` cancel (finished images are reused by the next pass) |
+| Failures | `r` retry failed · `c` continue with what downloaded · `esc` back to the list (downloaded images are reused) · `q` quit |
 | Error    | `r` build the bundle again (when that step failed) · `q` quit |
-| Any      | `ctrl+t` theme menu (not while downloading or bundling) · `ctrl+c` quit                                                                                                                                        |
+| Lists    | `j`/`k` or arrows move · `pgup`/`pgdn` page · `g`/`G` first/last |
+| Any      | `ctrl+t` theme menu (not while downloading or bundling) · `ctrl+c` quit |
+
+Images added or removed in the TUI count for that run only: the list file is
+never changed. Quitting asks for the key twice when images that are downloaded
+but not bundled would be lost.
 
 `p` lists the image tarballs cached under `work_dir/images/` so you can delete
 individual ones and reclaim disk; a confirmation screen shows the count and the
