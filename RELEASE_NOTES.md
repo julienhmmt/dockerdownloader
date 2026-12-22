@@ -1,45 +1,39 @@
-# dockerdownloader v0.0.4
+# dockerdownloader v0.0.5
 
-Maintenance release from a full code audit: safer bundle output, correct proxy
-handling, and a few correctness fixes. No new runtime dependencies.
+Fixes from a full review of the application. No new runtime dependencies.
 
-## Security
+## Behaviour changes
 
-- **Go 1.27.4 required.** Fixes GO-2026-6859 in `net/http`, which `govulncheck`
-  reports for 1.27.3. Building from source needs Go 1.27.4+.
-- **Archive checksum sidecar.** Every bundle now gets `<bundle>.sha256` beside
-  it (`sha256sum -c` format). `verify` checks it first when present, so an
-  archive whose contents and inner `sha256sums.txt` were rewritten together no
-  longer passes. Deliver the sidecar over a separate channel for the full
-  benefit.
+- **Platform check.** An image published only for another platform than the
+  requested one now fails instead of being bundled under the wrong architecture.
+- **`load.sh`** no longer stops at the first failed load or push: it goes through
+  every image, lists the failures and exits `1`. `SKIP_PUSH=1` loads without
+  pushing, which is the default when `registry_prefix` is empty
+  (`SKIP_PUSH=0` forces the push).
+- **Stricter startup checks**, shared by the TUI and `batch`: platform, registry
+  prefix (`https://...` is refused), proxy scheme, and output dir.
+- **`resume`** re-pulls a tag that moved on the registry, and keeps the cached
+  image when the registry is unreachable.
+- `batch` exits `1` when interrupted while bundling (was `130`).
+- `dockerdownloader images.yaml` is a usage error instead of silently ignoring
+  the argument. A reference without a tag (`nginx`) is accepted as `latest`.
 
 ## Fixes
 
-- **Partial bundles no longer overwrite complete ones.** When some images
-  failed (`batch` exit `3`, or `c` in the TUI), the archive is named
-  `<name>-partial-bundle.tar.<ext>`.
-- **Proxy environment.** The tool no longer copies `HTTP_PROXY` into its own
-  config. With no `https_proxy` set, pulls use Go's standard handling, so
-  `HTTPS_PROXY` wins and `NO_PROXY` is honoured. An explicit `https_proxy` /
-  `-proxy` still applies to every registry.
-- **Bundle disk check.** `min_free_disk_mb` is also checked on the output dir
-  before the bundle is built, so a full disk fails early instead of after the
-  compress step.
-- **SBOM.** `sbom.spdx.json` now uses `NOASSERTION` for `downloadLocation` and
-  a sanitized document namespace, so strict SPDX validators accept it.
-- **Docker Hub spellings.** `nginx:1.27`, `docker.io/nginx:1.27` and
-  `index.docker.io/library/nginx:1.27` are one image: deduplicated and retagged
-  identically. Destinations for `index.docker.io` and `registry-1.docker.io`
-  sources change to `docker.io/...`.
-
-## Internal
-
-- `imagelist.SplitRef` is exported and shared with the SBOM code.
+- A download that receives no data for 5 minutes is aborted and retried.
+- Interrupting a bundle build no longer leaves a hidden archive in the output dir.
+- After `esc` during a download, finished images are reused by the next pass.
+- The error screen offers `r` to build the bundle again without downloading.
+- Failures are counted live, list screens fit the terminal, and retried images
+  keep their place in the list.
+- Bundles are created with mode `0644` instead of `0600`.
+- `verify` rejects an archive truncated in its last bytes.
+- SBOM package URLs carry the resolved digest, the full repository and the tag.
 
 ## Install
 
 ```sh
-go install github.com/julienhmmt/dockerdownloader@v0.0.4
+go install github.com/julienhmmt/dockerdownloader@v0.0.5
 ```
 
 Or download the archive for your platform below (Linux, macOS, Windows on
@@ -47,8 +41,8 @@ amd64 and arm64; `checksums.txt` covers every artifact).
 
 ## Compatibility
 
-Bundles produced by v0.0.3 remain valid and verify without a sidecar. Building
-from source requires Go 1.27.4+.
+Bundles produced by earlier versions remain valid. Building from source requires
+Go 1.27.4+.
 
 ## License
 

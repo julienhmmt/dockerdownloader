@@ -35,12 +35,8 @@ func hashFile(path string) (string, error) {
 
 // writeSidecar writes "<sha256>  <base name>\n" (sha256sum -c format) to
 // SidecarPath(bundlePath) via a temp file and rename, so a reader never sees a
-// partial sidecar.
-func writeSidecar(bundlePath string) error {
-	sum, err := hashFile(bundlePath)
-	if err != nil {
-		return fmt.Errorf("hash bundle: %w", err)
-	}
+// partial sidecar. sum is the hex sha256 of the archive.
+func writeSidecar(bundlePath, sum string) error {
 	sidecar := SidecarPath(bundlePath)
 	tmp, err := os.CreateTemp(filepath.Dir(bundlePath), "."+filepath.Base(sidecar)+"-*")
 	if err != nil {

@@ -18,7 +18,7 @@ help:
 	@echo "  govulncheck    Scan for known vulnerabilities (CVEs)"
 	@echo "  security       Run vet + lint + govulncheck"
 	@echo "  go-update      Update Go module dependencies"
-	@echo "  go-clean       Remove build artifacts and caches"
+	@echo "  go-clean       Remove build artifacts"
 	@echo "  install        Install the binary to \$$GOPATH/bin"
 	@echo "  sonar          Coverage + scan into the shared SonarQube"
 	@echo "  sonar-query    Query SonarQube (CMD=\"summary\")"
@@ -56,8 +56,8 @@ go-update:
 	go mod verify
 
 go-clean:
-	rm -f dockerdownloader
-	go clean -cache
+	rm -f dockerdownloader coverage.out
+	rm -rf dist
 
 install:
 	go install .

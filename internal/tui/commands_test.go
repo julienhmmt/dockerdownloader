@@ -43,7 +43,7 @@ func TestRemoveTempWorkDir_EmptySessionNoop(_ *testing.T) {
 func TestShutdown_WaitsForDownloadBeforeRemovingWorkDir(t *testing.T) {
 	dir := t.TempDir()
 	ctx, cancel := context.WithCancel(context.Background())
-	pass := newDownloadPass()
+	pass := newWorkPass()
 	require.True(t, pass.start(), "the pass's command started")
 	m := model{
 		ctx: ctx, cancel: cancel, download: pass,
@@ -126,7 +126,7 @@ func TestBundleCmd_PartialUsesPartialName(t *testing.T) {
 	pl := pipeline.New(cfg, log.Discard())
 	entries := []bundle.ImageEntry{{TarPath: tarPath, SourceRef: "a:1", DestRef: "r/a:1"}}
 
-	msg, ok := bundleCmd(pl, entries, true)().(doneMsg)
+	msg, ok := bundleCmd(context.Background(), pl, entries, true, newWorkPass())().(doneMsg)
 	require.True(t, ok)
 	assert.Contains(t, filepath.Base(msg.bundlePath), "-partial-bundle.tar.")
 }

@@ -71,10 +71,10 @@ func TestBuildSBOM_PurlIsWellFormed(t *testing.T) {
 		source string
 		want   string
 	}{
-		{"tagged ref", "nginx:1.27", "pkg:oci/nginx@1.27?repository_url=nginx"},
-		{"digest-pinned ref", "ghcr.io/dexidp/dex@sha256:abc", "pkg:oci/dex@sha256:abc?repository_url=ghcr.io/dexidp/dex"},
-		{"registry path with tag", "quay.io/argoproj/argocd:v3.2.6", "pkg:oci/argocd@v3.2.6?repository_url=quay.io/argoproj/argocd"},
-		{"digest preferred over tag", "docker.io/library/nginx:1.27@sha256:def", "pkg:oci/nginx@sha256:def?repository_url=docker.io/library/nginx"},
+		{"tagged ref", "nginx:1.27", "pkg:oci/nginx@sha256:abc?repository_url=docker.io%2Flibrary%2Fnginx&tag=1.27"},
+		{"digest-pinned ref", "ghcr.io/dexidp/dex@sha256:abc", "pkg:oci/dex@sha256:abc?repository_url=ghcr.io%2Fdexidp%2Fdex"},
+		{"registry path with tag", "quay.io/argoproj/argocd:v3.2.6", "pkg:oci/argocd@sha256:abc?repository_url=quay.io%2Fargoproj%2Fargocd&tag=v3.2.6"},
+		{"resolved digest preferred over the pinned index", "docker.io/library/nginx:1.27@sha256:def", "pkg:oci/nginx@sha256:abc?repository_url=docker.io%2Flibrary%2Fnginx&tag=1.27"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

@@ -155,3 +155,38 @@ func TestLoadImagesForTUI(t *testing.T) {
 		})
 	}
 }
+
+func TestCLI_PreflightRejectsBeforeDownload(t *testing.T) {
+	dir := t.TempDir()
+	file := filepath.Join(dir, "file")
+	require.NoError(t, os.WriteFile(file, nil, 0o600))
+	configPath := filepath.Join(dir, "config.yaml")
+	require.NoError(t, os.WriteFile(configPath, []byte("work_dir: "+filepath.Join(dir, "work")+"\n"), 0o600))
+	images := filepath.Join(dir, "images.yaml")
+	require.NoError(t, os.WriteFile(images, []byte("images:\n  - nginx:1.27\n"), 0o600))
+	for _, tc := range []struct{ name, flag, value, want string }{
+		{"output dir", "-output", file, "output dir is not usable"},
+		{"platform", "-platform", "a/b/c/d", "invalid platform"},
+		{"registry prefix", "-registry-prefix", "https://rgy.local", "invalid registry prefix"},
+		{"proxy scheme", "-proxy", "htp://proxy:3128", "invalid proxy URL"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			for _, args := range [][]string{
+				{"-config", configPath, "-output", dir, "-images", images, tc.flag, tc.value},
+				{"batch", "-config", configPath, "-output", dir, tc.flag, tc.value, images},
+			} {
+				output, err := runCLI(t, args)
+				require.Error(t, err, "%s", output)
+				assert.Contains(t, string(output), tc.want)
+			}
+		})
+	}
+}
+
+func TestCLI_UnexpectedArgumentIsAUsageError(t *testing.T) {
+	output, err := runCLI(t, []string{"images.yaml"})
+	var exitErr *exec.ExitError
+	require.ErrorAs(t, err, &exitErr)
+	assert.Equal(t, exitUsage, exitErr.ExitCode())
+	assert.Contains(t, string(output), "unexpected argument")
+}

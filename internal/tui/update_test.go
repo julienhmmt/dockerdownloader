@@ -426,7 +426,7 @@ func TestRetry_NoFailuresIsNoop(t *testing.T) {
 
 func TestRetry_RefusedWhileCancelledPassStillRunning(t *testing.T) {
 	m := downloadReviewModel()
-	m.download = newDownloadPass() // the cancelled pass has not returned yet
+	m.download = newWorkPass() // the cancelled pass has not returned yet
 	got, cmd := m.handleKey(keyPress("r"))
 	m2 := got.(model)
 	assert.Equal(t, stateDownloadReview, m2.state)
@@ -438,7 +438,7 @@ func TestEnter_RefusedWhileCancelledPassStillRunning(t *testing.T) {
 	m := newTestModel()
 	m.state = stateReview
 	m.cfg.WorkDir = t.TempDir()
-	m.download = newDownloadPass()
+	m.download = newWorkPass()
 	got, cmd := m.handleReviewKey(keyPress("enter"))
 	m2 := got.(model)
 	assert.Equal(t, stateReview, m2.state)

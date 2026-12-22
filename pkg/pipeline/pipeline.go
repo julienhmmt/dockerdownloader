@@ -58,7 +58,29 @@ type Pipeline struct {
 	// retryBaseDelay is the first backoff interval between pull attempts.
 	// Tests shrink it to keep retry coverage fast.
 	retryBaseDelay time.Duration
+
+	// pulled records the tarballs this process has already saved, so a pass
+	// started after a cancelled one reuses them even without -resume.
+	pulledMu sync.Mutex
+	pulled   map[string]pulledTarball
 }
+
+// pulledTarball identifies a tarball saved earlier by this process.
+type pulledTarball struct {
+	digest  string
+	size    int64
+	modTime time.Time
+}
+
+// digestResolver is implemented by pullers that can resolve the digest a
+// reference currently points to without downloading it.
+type digestResolver interface {
+	Digest(ctx context.Context, srcRef string) (string, error)
+}
+
+// resumeDigestTimeout bounds the freshness check of a cached tarball, so
+// -resume stays usable without network access.
+const resumeDigestTimeout = 15 * time.Second
 
 // New returns a Pipeline configured from cfg.
 func New(cfg config.Config, logger *log.Logger) *Pipeline {
@@ -149,21 +171,24 @@ func (p *Pipeline) Download(ctx context.Context, session Session, refs []string,
 			// destination ref and platform, so a settings change re-pulls rather
 			// than bundling a stale tarball under new provenance.
 			wantMeta := resumeMeta{SourceRef: ref, DestRef: destRef, Platform: p.cfg.Platform}
-			if p.cfg.Resume {
-				if digest, ok := p.reusableTarball(tarPath, wantMeta); ok {
-					p.logger.Infof("reusing existing tarball for %s", ref)
-					mu.Lock()
-					completed++
-					done := completed
-					results[index] = result{entry: &bundle.ImageEntry{
-						TarPath: tarPath, SourceRef: ref, DestRef: destRef, Digest: digest,
-					}}
-					mu.Unlock()
-					if progress != nil {
-						progress(done, len(refs), ref, nil)
-					}
-					return nil
+			digest, reuse := p.pulledInThisRun(tarPath)
+			if !reuse && p.cfg.Resume {
+				digest, reuse = p.reusableTarball(tarPath, wantMeta)
+				reuse = reuse && p.stillCurrent(groupCtx, srcRef, digest)
+			}
+			if reuse {
+				p.logger.Infof("reusing existing tarball for %s", ref)
+				mu.Lock()
+				completed++
+				done := completed
+				results[index] = result{entry: &bundle.ImageEntry{
+					TarPath: tarPath, SourceRef: ref, DestRef: destRef, Digest: digest,
+				}}
+				mu.Unlock()
+				if progress != nil {
+					progress(done, len(refs), ref, nil)
 				}
+				return nil
 			}
 
 			p.logger.Debugf("saving image %d/%d: %s -> %s", index+1, len(refs), srcRef, destRef)
@@ -195,6 +220,7 @@ func (p *Pipeline) Download(ctx context.Context, session Session, refs []string,
 				// fileSHA256 re-reads the whole tarball, which would otherwise
 				// serialize every worker for seconds on large images. The
 				// fixed-slot assignment above held the lock, preserving order.
+				p.recordPulled(tarPath, digest)
 				writeResumeSidecars(tarPath, digest, wantMeta)
 			} else {
 				p.logger.Errorf("failed to save %s: %v", ref, err)
@@ -225,30 +251,32 @@ func (p *Pipeline) Download(ctx context.Context, session Session, refs []string,
 // Bundle assembles the downloaded image entries into a single archive and
 // returns its path. Intermediate tarballs are left in place: a persistent
 // work_dir keeps them so -resume can rebuild the bundle without re-pulling,
-// and a temporary one is removed by the caller on exit.
-func (p *Pipeline) Bundle(entries []bundle.ImageEntry) (string, error) {
-	return p.bundleNamed(entries, p.cfg.BundleName)
+// and a temporary one is removed by the caller on exit. Cancelling ctx stops the
+// build and removes the unfinished archive.
+func (p *Pipeline) Bundle(ctx context.Context, entries []bundle.ImageEntry) (string, error) {
+	return p.bundleNamed(ctx, entries, p.cfg.BundleName)
 }
 
 // BundlePartial is Bundle for a run where some images failed. The archive gets
 // a "-partial" suffix so it cannot overwrite the complete bundle of the same name.
-func (p *Pipeline) BundlePartial(entries []bundle.ImageEntry) (string, error) {
-	return p.bundleNamed(entries, p.cfg.BundleName+"-partial")
+func (p *Pipeline) BundlePartial(ctx context.Context, entries []bundle.ImageEntry) (string, error) {
+	return p.bundleNamed(ctx, entries, p.cfg.BundleName+"-partial")
 }
 
 // bundleNamed writes the archive under the given name; Bundle and BundlePartial
 // differ only in that name.
-func (p *Pipeline) bundleNamed(entries []bundle.ImageEntry, name string) (string, error) {
+func (p *Pipeline) bundleNamed(ctx context.Context, entries []bundle.ImageEntry, name string) (string, error) {
 	p.logger.Infof("creating bundle %q with %d images", name, len(entries))
 	if err := p.checkOutputSpace(entries); err != nil {
 		return "", err
 	}
-	bundlePath, err := bundle.Create(bundle.Spec{
+	bundlePath, err := bundle.CreateContext(ctx, bundle.Spec{
 		Name:        name,
 		Platform:    p.cfg.Platform,
 		Images:      entries,
 		OutputDir:   p.cfg.OutputDir,
 		Compression: p.cfg.Compression,
+		LoadOnly:    strings.Trim(p.cfg.RegistryPrefix, "/") == "",
 	})
 	if err != nil {
 		return "", err
@@ -372,10 +400,14 @@ func (p *Pipeline) saveWithRetry(ctx context.Context, srcRef, destRef, tarPath s
 	return "", err
 }
 
-// permanentPullError reports whether err is a registry 4xx response that no
-// retry can fix (bad credentials, missing repo or tag). Timeouts (408), rate
+// permanentPullError reports whether err is a failure that no retry can fix: an
+// image for another platform, or a registry 4xx response (bad credentials,
+// missing repo or tag). Timeouts (408), rate
 // limits (429), 5xx and plain network errors stay retryable.
 func permanentPullError(err error) bool {
+	if errors.Is(err, registry.ErrPlatformMismatch) {
+		return true
+	}
 	var regErr *transport.Error
 	if !errors.As(err, &regErr) {
 		return false
@@ -516,6 +548,59 @@ func (p *Pipeline) reusableTarball(tarPath string, want resumeMeta) (string, boo
 		return "", false
 	}
 	return digest, true
+}
+
+// recordPulled remembers a tarball this process has just saved.
+func (p *Pipeline) recordPulled(tarPath, digest string) {
+	info, err := os.Stat(tarPath)
+	if err != nil {
+		return
+	}
+	p.pulledMu.Lock()
+	defer p.pulledMu.Unlock()
+	if p.pulled == nil {
+		p.pulled = map[string]pulledTarball{}
+	}
+	p.pulled[tarPath] = pulledTarball{digest: digest, size: info.Size(), modTime: info.ModTime()}
+}
+
+// pulledInThisRun returns the digest of a tarball this process already saved at
+// tarPath, provided the file has not been purged or replaced since.
+func (p *Pipeline) pulledInThisRun(tarPath string) (string, bool) {
+	p.pulledMu.Lock()
+	known, ok := p.pulled[tarPath]
+	p.pulledMu.Unlock()
+	if !ok {
+		return "", false
+	}
+	info, err := os.Stat(tarPath)
+	if err != nil || info.Size() != known.size || !info.ModTime().Equal(known.modTime) {
+		return "", false
+	}
+	return known.digest, true
+}
+
+// stillCurrent reports whether srcRef still resolves to the cached digest, so
+// -resume does not bundle an outdated image behind a moving tag such as
+// "latest". Digest-pinned references cannot move. When the registry cannot
+// answer, the cached tarball is kept: resuming offline is legitimate.
+func (p *Pipeline) stillCurrent(ctx context.Context, srcRef, cached string) bool {
+	resolver, ok := p.puller.(digestResolver)
+	if !ok || strings.Contains(srcRef, "@") {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(ctx, resumeDigestTimeout)
+	defer cancel()
+	current, err := resolver.Digest(ctx, srcRef)
+	if err != nil {
+		p.logger.Infof("resume: cannot check %s for a newer digest, keeping the cached tarball: %v", srcRef, err)
+		return true
+	}
+	if current != cached {
+		p.logger.Infof("resume: %s moved from %s to %s, re-pulling", srcRef, cached, current)
+		return false
+	}
+	return true
 }
 
 // tarballComplete reports whether tarPath looks like a complete tar archive by

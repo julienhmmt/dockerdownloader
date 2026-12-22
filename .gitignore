@@ -9,6 +9,9 @@ go-coverage.log
 # Binary
 dockerdownloader
 
+# Bundles (default output_dir)
+archives/
+
 # GoReleaser output
 dist/
 

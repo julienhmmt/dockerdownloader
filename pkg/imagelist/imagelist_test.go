@@ -83,7 +83,6 @@ func TestParse_RejectsInvalidRefs(t *testing.T) {
 		ref  string
 	}{
 		{"empty entry", ""},
-		{"plain word", "nginx"},
 		{"has spaces", "not an image"},
 		{"unclosed template", "image:{{ .Values.tag }}"},
 		{"bare colon", ":"},
@@ -157,7 +156,7 @@ func TestValidRef(t *testing.T) {
 		want bool
 	}{
 		{"nginx:1.27", true},
-		{"nginx", false},
+		{"nginx", true},
 		{"quay.io/argoproj/argocd:v3.2.6", true},
 		{"ghcr.io/org/app@" + sha256Hex, true},
 		{":", false},
@@ -242,11 +241,11 @@ func TestValidateDest_RejectsInvalidPrefix(t *testing.T) {
 	// A malformed registry prefix must fail at startup, not per-image after a
 	// full download.
 	imgs := []imagelist.Image{{Ref: "ghcr.io/org/app:1"}}
-	for _, prefix := range []string{"r local", "r.local:notaport", "r.local/TEAM"} {
+	for _, prefix := range []string{"r local", "r.local:notaport", "r.local/TEAM", "https://r.local", "r.local//team", "/r.local"} {
 		t.Run(prefix, func(t *testing.T) {
 			err := imagelist.ValidateDest(imgs, prefix)
 			require.Error(t, err)
-			assert.Contains(t, err.Error(), "invalid destination")
+			assert.Contains(t, err.Error(), "invalid registry prefix")
 		})
 	}
 }

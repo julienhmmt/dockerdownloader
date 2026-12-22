@@ -5,18 +5,22 @@ package registry
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/crane"
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
+	"github.com/google/go-containerregistry/pkg/v1/remote"
 	"github.com/google/go-containerregistry/pkg/v1/tarball"
 
 	"github.com/julienhmmt/dockerdownloader/pkg/log"
@@ -58,13 +62,39 @@ type Puller struct {
 	logger   *log.Logger
 	// transport is the proxied http.Transport built once and reused across
 	// every Save call, so the batch shares one warm TLS connection pool instead
-	// of handshaking per image. It is nil when no proxy is configured (crane's
-	// shared default transport is used in that case). initOnce guards the
+	// of handshaking per image. It is nil when no proxy is configured
+	// (remote.DefaultTransport is used in that case). initOnce guards the
 	// lazy build so the proxy URL is parsed at most once and the error surfaces
 	// from buildOpts with the same message as before.
 	transport    *http.Transport
 	transportErr error
 	initOnce     sync.Once
+	// idleTimeout aborts a registry request that has received no data for this
+	// long. Tests shrink it.
+	idleTimeout time.Duration
+}
+
+// ErrPlatformMismatch reports an image that was published for another platform
+// than the requested one. Retrying cannot fix it.
+var ErrPlatformMismatch = errors.New("image platform mismatch")
+
+// defaultPlatform is used when no platform is configured.
+const defaultPlatform = "linux/amd64"
+
+// ValidatePlatform reports whether s is a usable "os/arch[/variant]" platform.
+// An empty value is valid: it means the default platform.
+func ValidatePlatform(s string) error {
+	if s == "" {
+		return nil
+	}
+	platform, err := v1.ParsePlatform(s)
+	if err != nil {
+		return fmt.Errorf("invalid platform %q: %w", s, err)
+	}
+	if platform.OS == "" || platform.Architecture == "" {
+		return fmt.Errorf("invalid platform %q (want os/arch, e.g. linux/amd64)", s)
+	}
+	return nil
 }
 
 // NewPuller returns a Puller that pulls images for the given platform string,
@@ -73,13 +103,20 @@ type Puller struct {
 // registries can be reached.
 func NewPuller(platform, proxy string, auth bool, logger *log.Logger) *Puller {
 	if platform == "" {
-		platform = "linux/amd64"
+		platform = defaultPlatform
 	}
-	return &Puller{platform: platform, proxy: proxy, auth: auth, logger: logger}
+	return &Puller{
+		platform:    platform,
+		proxy:       strings.TrimSpace(proxy),
+		auth:        auth,
+		logger:      logger,
+		idleTimeout: defaultIdleTimeout,
+	}
 }
 
-// buildOpts assembles the crane options for a pull: platform, proxy (when
-// configured), auth (when enabled), and the context. Extracted for
+// buildOpts assembles the crane options for a pull: platform, transport
+// (proxied when configured, always guarded against stalls), auth (when
+// enabled), and the context. Extracted for
 // testability so the auth/proxy wiring can be asserted without a network
 // pull.
 func (p *Puller) buildOpts(ctx context.Context) ([]crane.Option, error) {
@@ -87,13 +124,18 @@ func (p *Puller) buildOpts(ctx context.Context) ([]crane.Option, error) {
 	if err != nil {
 		return nil, fmt.Errorf("parse platform %q: %w", p.platform, err)
 	}
-	opts := []crane.Option{crane.WithPlatform(platform)}
+	// remote.DefaultTransport honours HTTPS_PROXY and NO_PROXY from the environment.
+	base := remote.DefaultTransport
 	if p.proxy != "" {
 		transport, err := p.proxiedTransport()
 		if err != nil {
 			return nil, err
 		}
-		opts = append(opts, crane.WithTransport(transport))
+		base = transport
+	}
+	opts := []crane.Option{
+		crane.WithPlatform(platform),
+		crane.WithTransport(&idleTimeoutTransport{base: base, timeout: p.idleTimeout}),
 	}
 	if p.auth {
 		opts = append(opts, crane.WithAuthFromKeychain(authn.DefaultKeychain))
@@ -139,11 +181,15 @@ func (p *Puller) Save(ctx context.Context, srcRef, destRef, destPath string, onB
 	if err != nil {
 		return "", err
 	}
-	// Pull the image. The timeout configuration is not used here because
-	// crane.Pull returns a lazy-loading image that retains the context,
-	// which would cause the layer write below to time out during downloads.
+	// No overall deadline here: crane.Pull returns a lazy-loading image that
+	// retains the context, so a deadline would abort long but healthy layer
+	// downloads. Stalls are caught by idleTimeoutTransport instead.
 	img, err := crane.Pull(srcRef, opts...)
 	if err != nil {
+		return "", fmt.Errorf("pull %s: %w", srcRef, err)
+	}
+
+	if err := p.checkPlatform(img); err != nil {
 		return "", fmt.Errorf("pull %s: %w", srcRef, err)
 	}
 
@@ -170,6 +216,42 @@ func (p *Puller) Save(ctx context.Context, srcRef, destRef, destPath string, onB
 
 	p.logger.Infof("saved %s (%s)", destPath, digest)
 	return digest.String(), nil
+}
+
+// Digest returns the digest srcRef currently resolves to for the configured
+// platform, without downloading any layer.
+func (p *Puller) Digest(ctx context.Context, srcRef string) (string, error) {
+	opts, err := p.buildOpts(ctx)
+	if err != nil {
+		return "", err
+	}
+	digest, err := crane.Digest(srcRef, opts...)
+	if err != nil {
+		return "", fmt.Errorf("resolve digest for %s: %w", srcRef, err)
+	}
+	return digest, nil
+}
+
+// checkPlatform rejects an image whose config declares another platform than
+// the requested one. The registry client only filters multi-arch indexes: a
+// single-arch image is returned whatever its platform, and would otherwise be
+// bundled under the wrong architecture. Fields the image leaves empty are not
+// compared.
+func (p *Puller) checkPlatform(img v1.Image) error {
+	want, err := v1.ParsePlatform(p.platform)
+	if err != nil {
+		return fmt.Errorf("parse platform %q: %w", p.platform, err)
+	}
+	cfg, err := img.ConfigFile()
+	if err != nil {
+		return fmt.Errorf("read image config: %w", err)
+	}
+	differs := func(want, got string) bool { return want != "" && got != "" && want != got }
+	if differs(want.OS, cfg.OS) || differs(want.Architecture, cfg.Architecture) || differs(want.Variant, cfg.Variant) {
+		got := v1.Platform{OS: cfg.OS, Architecture: cfg.Architecture, Variant: cfg.Variant}
+		return fmt.Errorf("%w: image is %s, requested %s", ErrPlatformMismatch, got.String(), p.platform)
+	}
+	return nil
 }
 
 // writeTarballAtomic streams write into a temporary file beside destPath and

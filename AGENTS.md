@@ -52,8 +52,8 @@ The TUI owns screens; `pkg/pipeline` owns orchestration.
 | --------------- | ------------------------------------------- | --------------------------------------------------------------------------- |
 | `pkg/config`    | YAML + defaults                             | `Config`, `Default()`, `Load`, `LoadRequired`                               |
 | `pkg/imagelist` | The input list and all reference arithmetic | `Load`, `Parse`, `ValidRef`, `PullRef`, `Retag`, `SplitRef`, `ValidateDest` |
-| `pkg/registry`  | Daemonless pull                             | `Puller.Save(ctx, src, dest, path, onBytes) (digest, err)`                  |
-| `pkg/bundle`    | Archive + verify                            | `Create(Spec)`, `Verify`, `Diff`; codecs in `compress.go`                   |
+| `pkg/registry`  | Daemonless pull                             | `Puller.Save(ctx, src, dest, path, onBytes) (digest, err)`, `Puller.Digest` |
+| `pkg/bundle`    | Archive + verify                            | `CreateContext(ctx, Spec)`, `Verify`, `Diff`; codecs in `compress.go`                   |
 | `pkg/pipeline`  | Orchestration                               | `NewSession`, `Download`, `Bundle`, `BundlePartial`; seam `imageSaver`      |
 | `pkg/log`       | File logger                                 | silent / info / debug                                                       |
 | `internal/tui`  | Bubble Tea UI                               | model / update / view / commands split                                      |
@@ -77,7 +77,8 @@ The TUI owns screens; `pkg/pipeline` owns orchestration.
    failure. Fixed-slot result array keeps **input order**.
 5. **Retry**: `saveWithRetry` exponential backoff; cancellable via context.
    Tests shrink `retryBaseDelay`.
-6. **Preflight**: compression codec, theme, proxy URL, work dir, output dir, free
+6. **Preflight** (`preflight` in `main.go`, shared by the TUI and `batch`):
+   compression codec, platform, registry prefix, theme, proxy URL, work dir, output dir, free
    disk (`-min-free-mb`) fail before the long download path. The same floor
    is re-checked on the output dir before `Bundle` builds the archive (about
    the size of the tarballs is needed).
@@ -85,7 +86,8 @@ The TUI owns screens; `pkg/pipeline` owns orchestration.
    rejects both a mismatch and an archive entry the manifest does not list.
    Generated `load.sh` verifies checksums, refuses to run when
    `sha256sums.txt` or a checksum tool is missing, is idempotent, honors
-   `DRY_RUN=1` and `ENGINE`. `Create` also writes `<bundle>.sha256` beside the
+   `DRY_RUN=1`, `SKIP_PUSH` and `ENGINE`, and carries on after a failed load or
+   push (exit 1 at the end). It only loads when `registry_prefix` is empty. `Create` also writes `<bundle>.sha256` beside the
    archive; `Verify` checks it first when present.
 8. **A bundle always has images**: `bundle.Create` rejects an empty image set,
    and the TUI refuses to start a download with nothing selected.
@@ -94,7 +96,9 @@ The TUI owns screens; `pkg/pipeline` owns orchestration.
    keyed on (source ref, dest ref, platform): changing `registry_prefix` or
    `platform` re-pulls rather than bundling a tarball whose embedded RepoTag or
    architecture no longer matches the bundle's provenance. A tarball with no
-   `.meta` (older binary) is not reused. `Bundle` deliberately does **not**
+   `.meta` (older binary) is not reused. A tag whose registry digest moved is
+   re-pulled; an unreachable registry keeps the cache. Within one process, a new
+   pass reuses what an earlier pass finished, even without `-resume`. `Bundle` deliberately does **not**
    delete work-dir tarballs, so `-resume` can rebuild without re-pulling.
 10. **Partial bundles never overwrite complete ones**: when any image failed
     (`batch` exit 3, TUI `c` with failures), `BundlePartial` names the archive
@@ -105,6 +109,11 @@ The TUI owns screens; `pkg/pipeline` owns orchestration.
     identically.
 12. **Proxy**: with no `https_proxy`, pulls use Go's `ProxyFromEnvironment`
     (`HTTPS_PROXY`, `NO_PROXY`); do not re-implement env handling.
+13. **Platform is checked**: `registry.Save` rejects a single-arch image whose
+    config declares another platform (`ErrPlatformMismatch`, never retried).
+14. **No stalls, no leftovers**: registry requests abort after 5 minutes without
+    data (`idleTimeoutTransport`); cancelling the context during `Bundle` removes
+    the unfinished archive, and the TUI waits for it before exiting.
 
 ## Bundle layout
 
