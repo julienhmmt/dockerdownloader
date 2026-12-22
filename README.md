@@ -67,6 +67,14 @@ Download with per-image progress:
 
 ![Downloading images](img/dockerdownload-0.0.5-3-downloading-images.png)
 
+Failed images, each with its reason; retry them or continue without:
+
+![Failed images](img/dockerdownload-0.0.5-8-failed-images.png)
+
+Build the bundle:
+
+![Building the bundle](img/dockerdownload-0.0.5-9-building-bundle.png)
+
 Bundle created:
 
 ![Bundle created](img/dockerdownload-0.0.5-4-bundle-created.png)
@@ -78,6 +86,10 @@ Purge the persistent work-dir cache:
 Confirm before deleting cached images:
 
 ![Confirm purge](img/dockerdownload-0.0.5-6-purge-confirm.png)
+
+List every key with `?`:
+
+![Keys](img/dockerdownload-0.0.5-7-keys.png)
 
 ### Themes
 
