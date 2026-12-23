@@ -1,5 +1,7 @@
 # dockerdownloader
 
+> **Project discontinued: use [Hauler](https://github.com/hauler-dev/hauler) instead.**
+
 A single Go binary that pulls a list of container images and packages them into
 one integrity-checked `.tar.gz` / `.tar.zst` bundle for airgapped
 infrastructure. Interactive TUI, or headless for CI.
